@@ -1,0 +1,32 @@
+{
+  "name": "Cadence · PCL-Safe PPL & 420-Mi Tour",
+  "short_name": "Cadence",
+  "description": "12-week PCL-safe PPL strength + 420-mile (7x60 mi) bike tour training tracker. Max 1 hr/day, offline-first, lbs & miles.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F7F7F5",
+  "theme_color": "#F7F7F5",
+  "categories": ["fitness", "health", "sports"],
+  "icons": [
+    {
+      "src": "./assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
