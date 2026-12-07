@@ -1,12 +1,28 @@
 /**
- * Cadence Store — LocalStorage persistence, Last-Session Weight/Rep Memory,
- * PCL Knee Check-in evaluator, 12-week progress stats, and patch state.
+ * Cadence Store — Unified state for 12-Week PCL-Safe Training + Daily Cut Nutrition
+ * - LocalStorage + IndexedDB mirrored workout/settings state
+ * - IndexedDB meal logs & compressed meal photos
+ * - Last-Session Weight/Rep Memory (lbs)
+ * - Smart daily calorie/macro targets (Lifting/Rest 1,900 | Hard Cycling Tue/Thu/Sat 2,150 | Week 12 Taper 2,500)
  */
 
 import { BASE_PLAN, dayKeyToIndex, getDayByKey, indexToDayKey } from './plan.js';
-import { applyPatchesToPlan } from './sync.js';
+import { applyDietPatches, applyPatchesToPlan } from './sync.js';
+import { db } from './db.js';
+import { computeMacrosFromUSDA, sumMealTotals } from './usda.js';
+import { DEFAULT_GEMINI_MODEL } from './nutrition-ai.js';
 
 const STORAGE_KEY = 'cadence_pcl_state_v1';
+
+export const DEFAULT_DIET_TARGETS = {
+  liftingRestKcal: 1900,
+  hardCyclingKcal: 2150, // Tue / Thu / Sat hard cycling days
+  taperKcal: 2500, // Week 12 Taper maintenance reminder
+  proteinG: 155,
+  carbsG: 195, // Base target; auto-scales carbs on hard cycling & taper days
+  fatG: 60,
+  taperAutoSwitch: true,
+};
 
 export function todayISO() {
   const d = new Date();
@@ -14,6 +30,29 @@ export function todayISO() {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
+}
+
+export function nowHHMM() {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+export function formatTime12h(hhmm) {
+  if (!hhmm || !hhmm.includes(':')) return '';
+  const [hStr, mStr] = hhmm.split(':');
+  const h = Number(hStr);
+  const ampm = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 || 12;
+  return `${h12}:${mStr} ${ampm}`;
+}
+
+export function formatDateShort(iso) {
+  if (!iso) return '';
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return `${days[dt.getDay()]}, ${months[dt.getMonth()]} ${d}`;
 }
 
 export function addDaysISO(iso, days) {
@@ -32,6 +71,12 @@ export function diffDaysISO(fromIso, toIso) {
   const t1 = new Date(y1, m1 - 1, d1).getTime();
   const t2 = new Date(y2, m2 - 1, d2).getTime();
   return Math.round((t2 - t1) / 86400000);
+}
+
+export function getCalendarDayOfWeek(iso) {
+  // 0 = Sun, 1 = Mon, 2 = Tue, 3 = Wed, 4 = Thu, 5 = Fri, 6 = Sat
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d).getDay();
 }
 
 /**
@@ -71,22 +116,30 @@ export function evaluateKneeStatus(entry) {
     level: 'green',
     label: 'PCL Clear',
     shortLabel: `Pain ${pain}/10 · Clear`,
-    guidance: 'Knee is quiet. Proceed with today’s full plan and keep cycling cadence smooth (88–95 RPM).',
+    guidance:
+      'Knee is quiet. Proceed with today’s full plan and keep cycling cadence smooth (88–95 RPM).',
   };
 }
 
 function createDefaultState() {
   const start = todayISO();
   return {
-    version: 1,
+    version: 2,
     planStartDate: start,
     tourDate: addDaysISO(start, 84),
     selectedDayKey: 'W1D1',
+    selectedDietDate: start,
     autoRestTimer: true,
     audioEnabled: true,
-    logs: {}, // { [dayKey]: { completed, completedAt, sets: { [exId]: [{ lbs, reps, done, doneAt }] }, actualMiles, rpe } }
-    kneeLogs: {}, // { [YYYY-MM-DD]: { date, pain, swelling, timing, updatedAt } }
-    appliedPatches: [], // Array of validated CADENCE_PATCH_V1 objects with appliedAt
+    dietTargets: { ...DEFAULT_DIET_TARGETS },
+    apiKeys: {
+      geminiApiKey: '',
+      geminiModel: DEFAULT_GEMINI_MODEL,
+      usdaApiKey: '',
+    },
+    logs: {},
+    kneeLogs: {},
+    appliedPatches: [],
   };
 }
 
@@ -95,6 +148,14 @@ class CadenceStore {
     this.state = this._load();
     this.listeners = new Set();
     this._effectivePlan = applyPatchesToPlan(BASE_PLAN, this.state.appliedPatches);
+    this._effectiveDietTargets = applyDietPatches(
+      this.state.dietTargets,
+      this.state.appliedPatches
+    );
+    // IndexedDB-backed caches
+    this.meals = []; // All meals sorted chronologically
+    this.photos = new Map(); // photoId -> { id, thumbDataUrl, fullDataUrl }
+    this.dbReady = false;
   }
 
   _load() {
@@ -105,6 +166,16 @@ class CadenceStore {
       return {
         ...createDefaultState(),
         ...parsed,
+        dietTargets: {
+          ...DEFAULT_DIET_TARGETS,
+          ...(parsed.dietTargets || {}),
+        },
+        apiKeys: {
+          geminiApiKey: '',
+          geminiModel: DEFAULT_GEMINI_MODEL,
+          usdaApiKey: '',
+          ...(parsed.apiKeys || {}),
+        },
         logs: parsed.logs || {},
         kneeLogs: parsed.kneeLogs || {},
         appliedPatches: Array.isArray(parsed.appliedPatches) ? parsed.appliedPatches : [],
@@ -114,12 +185,55 @@ class CadenceStore {
     }
   }
 
+  /** Hydrate meal logs, compressed photos, and mirrored workout state from IndexedDB */
+  async initIndexedDB() {
+    try {
+      const [meals, photosMap, mirroredState] = await Promise.all([
+        db.getAllMeals(),
+        db.getAllPhotosMap(),
+        db.getKV('cadence_state_mirror'),
+      ]);
+
+      // If localStorage was cleared but IndexedDB still has workout state, restore it!
+      if (!localStorage.getItem(STORAGE_KEY) && mirroredState) {
+        this.state = {
+          ...createDefaultState(),
+          ...mirroredState,
+          dietTargets: {
+            ...DEFAULT_DIET_TARGETS,
+            ...(mirroredState.dietTargets || {}),
+          },
+          apiKeys: {
+            geminiApiKey: '',
+            geminiModel: DEFAULT_GEMINI_MODEL,
+            usdaApiKey: '',
+            ...(mirroredState.apiKeys || {}),
+          },
+        };
+        this._effectivePlan = applyPatchesToPlan(BASE_PLAN, this.state.appliedPatches);
+        this._effectiveDietTargets = applyDietPatches(
+          this.state.dietTargets,
+          this.state.appliedPatches
+        );
+      }
+
+      this.meals = Array.isArray(meals) ? meals : [];
+      this.photos = photosMap instanceof Map ? photosMap : new Map();
+      this.dbReady = true;
+      this._notify();
+    } catch {
+      this.dbReady = true;
+    }
+  }
+
   _save() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
     } catch {
-      // Ignore storage quota errors in restricted mode
+      // Ignore storage quota errors
     }
+    // Mirror workout + settings state to IndexedDB asynchronously
+    db.setKV('cadence_state_mirror', this.state).catch(() => {});
     this._notify();
   }
 
@@ -136,6 +250,10 @@ class CadenceStore {
     return this._effectivePlan;
   }
 
+  getEffectiveDietTargets() {
+    return this._effectiveDietTargets;
+  }
+
   getTodaySuggestedDayKey() {
     const offset = diffDaysISO(this.state.planStartDate, todayISO());
     return indexToDayKey(offset);
@@ -143,6 +261,12 @@ class CadenceStore {
 
   setSelectedDayKey(dayKey) {
     this.state.selectedDayKey = dayKey;
+    this._save();
+  }
+
+  setSelectedDietDate(isoDate) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return;
+    this.state.selectedDietDate = isoDate;
     this._save();
   }
 
@@ -168,9 +292,28 @@ class CadenceStore {
     this._save();
   }
 
-  /**
-   * Ensure a day log entry exists and return it.
-   */
+  updateDietTargets(partial) {
+    this.state.dietTargets = {
+      ...this.state.dietTargets,
+      ...partial,
+    };
+    this._effectiveDietTargets = applyDietPatches(
+      this.state.dietTargets,
+      this.state.appliedPatches
+    );
+    this._save();
+  }
+
+  updateApiKeys(partial) {
+    this.state.apiKeys = {
+      ...this.state.apiKeys,
+      ...partial,
+    };
+    this._save();
+  }
+
+  // ---------- WORKOUT LOGGING & LAST-SESSION MEMORY ----------
+
   _ensureDayLog(dayKey) {
     if (!this.state.logs[dayKey]) {
       this.state.logs[dayKey] = {
@@ -184,18 +327,11 @@ class CadenceStore {
     return this.state.logs[dayKey];
   }
 
-  /**
-   * Parse default target reps number (e.g. "10-12" -> "10", "40s" -> "40", "10/leg" -> "10")
-   */
   parseDefaultReps(repsSpec) {
     const m = String(repsSpec || '').match(/\d+/);
     return m ? m[0] : '10';
   }
 
-  /**
-   * Last-Session Weight/Rep Memory for an exercise (lbs & reps).
-   * Excludes the currently active dayKey so "Last:" always shows the prior session.
-   */
   getLastSessionMemory(exerciseId, excludeDayKey = null) {
     const targetIdx = excludeDayKey ? dayKeyToIndex(excludeDayKey) : 9999;
     const candidates = [];
@@ -228,7 +364,6 @@ class CadenceStore {
 
     if (candidates.length === 0) return null;
 
-    // Prefer the most recent session prior to excludeDayKey; otherwise most recent overall
     candidates.sort((a, b) => {
       if (a.isPrior !== b.isPrior) return a.isPrior ? -1 : 1;
       if (b.idx !== a.idx) return b.idx - a.idx;
@@ -256,10 +391,6 @@ class CadenceStore {
     };
   }
 
-  /**
-   * Read or initialize set rows for a strength exercise on a specific day,
-   * automatically seeding empty inputs from Last-Session Memory!
-   */
   getExerciseSets(dayKey, exercise) {
     const log = this.state.logs[dayKey];
     const saved = log?.sets?.[exercise.id] || [];
@@ -292,13 +423,9 @@ class CadenceStore {
     return rows;
   }
 
-  /**
-   * Update lbs/reps input for a set without toggling check-off
-   */
   updateSetValue(dayKey, exercise, setIndex, field, value) {
     const log = this._ensureDayLog(dayKey);
     if (!log.sets[exercise.id]) {
-      // Materialize all rows first so pre-filled memory persists cleanly
       log.sets[exercise.id] = this.getExerciseSets(dayKey, exercise).map((r) => ({
         lbs: r.lbs,
         reps: r.reps,
@@ -318,10 +445,6 @@ class CadenceStore {
     this._save();
   }
 
-  /**
-   * 1-tap check-off toggle for a strength set.
-   * Returns { nowDone, allDayDone } so UI can trigger rest timer / celebration cleanly.
-   */
   toggleSetDone(dayKey, exercise, setIndex) {
     const log = this._ensureDayLog(dayKey);
     if (!log.sets[exercise.id] || log.sets[exercise.id].length < exercise.sets) {
@@ -339,7 +462,6 @@ class CadenceStore {
     row.done = nowDone;
     row.doneAt = nowDone ? new Date().toISOString() : null;
 
-    // If user didn't enter lbs yet, default to 0 for bodyweight or carry previous set's lbs
     if (nowDone && (row.lbs === '' || row.lbs == null)) {
       const prevLbs = setIndex > 0 ? log.sets[exercise.id][setIndex - 1]?.lbs : '';
       row.lbs = prevLbs !== '' && prevLbs != null ? prevLbs : '0';
@@ -348,7 +470,6 @@ class CadenceStore {
       row.reps = this.parseDefaultReps(exercise.reps);
     }
 
-    // Auto-propagate weight to remaining unchecked sets in the same exercise for effortless flow
     if (nowDone && row.lbs !== '') {
       for (let i = setIndex + 1; i < log.sets[exercise.id].length; i++) {
         if (!log.sets[exercise.id][i].done && log.sets[exercise.id][i].lbs === '') {
@@ -357,7 +478,6 @@ class CadenceStore {
       }
     }
 
-    // Recompute day completion status
     const dayObj = getDayByKey(this._effectivePlan, dayKey);
     const allSetsDone = dayObj.exercises.every((ex) => {
       const arr = log.sets[ex.id] || [];
@@ -374,9 +494,6 @@ class CadenceStore {
     return { nowDone, allDayDone: allSetsDone };
   }
 
-  /**
-   * Log & toggle cycling session completion
-   */
   toggleRideComplete(dayKey, milesValue, rpeValue = null) {
     const dayObj = getDayByKey(this._effectivePlan, dayKey);
     const log = this._ensureDayLog(dayKey);
@@ -404,14 +521,38 @@ class CadenceStore {
     this._save();
   }
 
-  /**
-   * PCL Knee Check-In (stored by ISO date, defaults to today)
-   */
+  getDayCompletionSummary(dayKey) {
+    const day = getDayByKey(this._effectivePlan, dayKey);
+    const log = this.state.logs[dayKey] || {};
+    if (day.type === 'strength') {
+      let total = 0;
+      let done = 0;
+      for (const ex of day.exercises) {
+        total += ex.sets;
+        done += this.getExerciseSets(dayKey, ex).filter((r) => r.done).length;
+      }
+      return {
+        pct: total > 0 ? Math.round((done / total) * 100) : 0,
+        label: `${done}/${total} sets`,
+        completed: Boolean(log.completed),
+      };
+    }
+    return {
+      pct: log.completed ? 100 : 0,
+      label: log.completed
+        ? `${log.actualMiles ?? day.targetMiles} mi done`
+        : `${day.targetMiles} mi target`,
+      completed: Boolean(log.completed),
+    };
+  }
+
+  // ---------- PCL KNEE CHECK-IN ----------
+
   saveKneeCheckIn({ pain, swelling, timing = 'Pre-Workout', date = todayISO() }) {
     this.state.kneeLogs[date] = {
       date,
       pain: Math.max(0, Math.min(10, Number(pain))),
-      swelling, // 'none' | 'mild' | 'moderate'
+      swelling,
       timing,
       updatedAt: new Date().toISOString(),
     };
@@ -456,15 +597,281 @@ class CadenceStore {
     };
   }
 
+  // ---------- DIET & MEAL LOGGING (INDEXEDDB) ----------
+
   /**
-   * Apply a validated CADENCE_PATCH_V1 object
+   * Smart daily nutrition targets based on:
+   * - Hard Cycling days (Tue = 2, Thu = 4, Sat = 6) -> ~2,150 kcal (adds cycling fuel carbs)
+   * - Lifting / Rest days -> ~1,900 kcal (155g P, ~195g C, ~60g F)
+   * - Week 12 Taper (days 77..83 from planStartDate) -> ~2,500 kcal maintenance reminder & fuel
    */
+  getDateNutritionTargets(isoDate = todayISO()) {
+    const t = this._effectiveDietTargets;
+    const offsetDays = diffDaysISO(this.state.planStartDate, isoDate);
+    const planWeek = offsetDays >= 0 ? Math.min(12, Math.floor(offsetDays / 7) + 1) : 1;
+    const isWeek12Taper = offsetDays >= 77 && offsetDays <= 83;
+    const dow = getCalendarDayOfWeek(isoDate);
+    const isHardCyclingDay = dow === 2 || dow === 4 || dow === 6; // Tue, Thu, Sat
+
+    if (isWeek12Taper && t.taperAutoSwitch) {
+      const extraKcal = Math.max(0, t.taperKcal - t.liftingRestKcal);
+      const extraCarbs = Math.round(extraKcal / 4);
+      return {
+        dayType: 'taper',
+        dayTypeLabel: 'Week 12 Taper · Maintenance',
+        shortBadge: 'W12 Taper · Maintenance',
+        planWeek,
+        isWeek12Taper: true,
+        isHardCyclingDay,
+        kcal: t.taperKcal,
+        protein: t.proteinG,
+        carbs: t.carbsG + extraCarbs,
+        fat: t.fatG,
+      };
+    }
+
+    if (isHardCyclingDay) {
+      const extraKcal = Math.max(0, t.hardCyclingKcal - t.liftingRestKcal);
+      const extraCarbs = Math.round(extraKcal / 4);
+      return {
+        dayType: 'cycling',
+        dayTypeLabel: 'Hard Cycling Day (Tue/Thu/Sat)',
+        shortBadge: 'Hard Cycling Fuel',
+        planWeek,
+        isWeek12Taper,
+        isHardCyclingDay: true,
+        kcal: t.hardCyclingKcal,
+        protein: t.proteinG,
+        carbs: t.carbsG + extraCarbs,
+        fat: t.fatG,
+      };
+    }
+
+    return {
+      dayType: 'lifting',
+      dayTypeLabel: 'Lifting / Rest Day',
+      shortBadge: 'Lifting / Rest Cut',
+      planWeek,
+      isWeek12Taper,
+      isHardCyclingDay: false,
+      kcal: t.liftingRestKcal,
+      protein: t.proteinG,
+      carbs: t.carbsG,
+      fat: t.fatG,
+    };
+  }
+
+  getMealsForDate(isoDate) {
+    return this.meals
+      .filter((m) => m.date === isoDate)
+      .sort((a, b) => (a.time || '00:00').localeCompare(b.time || '00:00'));
+  }
+
+  getMealById(mealId) {
+    return this.meals.find((m) => m.id === mealId) || null;
+  }
+
+  getPhoto(photoId) {
+    if (!photoId) return null;
+    return this.photos.get(photoId) || null;
+  }
+
+  async saveMeal(mealDraft, photoRecord = null) {
+    const id = mealDraft.id || `meal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    let photoId = mealDraft.photoId || null;
+
+    if (photoRecord && (photoRecord.thumbDataUrl || photoRecord.fullDataUrl)) {
+      photoId = photoRecord.id || `photo_${id}`;
+      const rec = {
+        id: photoId,
+        mealId: id,
+        thumbDataUrl: photoRecord.thumbDataUrl,
+        fullDataUrl: photoRecord.fullDataUrl,
+        width: photoRecord.width || 0,
+        height: photoRecord.height || 0,
+        bytes: photoRecord.bytes || 0,
+        createdAt: new Date().toISOString(),
+      };
+      this.photos.set(photoId, rec);
+      await db.putPhoto(rec);
+    }
+
+    const cleanItems = (mealDraft.items || []).map((it) => {
+      const grams = Math.max(1, Math.round(Number(it.grams) || 0));
+      const per100g = it.usda?.per100g || { kcal: 0, protein: 0, carbs: 0, fat: 0 };
+      const macros = computeMacrosFromUSDA(per100g, grams);
+      return {
+        id: it.id || `it_${Math.random().toString(36).slice(2, 7)}`,
+        name: it.name || it.usda?.description || 'Food item',
+        grams,
+        confidence: it.confidence || null,
+        portionNote: it.portionNote || '',
+        usda: {
+          fdcId: it.usda?.fdcId ?? null,
+          description: it.usda?.description || it.name,
+          dataType: it.usda?.dataType || 'USDA',
+          per100g,
+        },
+        macros,
+      };
+    });
+
+    const totals = sumMealTotals(cleanItems);
+    const mealRecord = {
+      id,
+      date: mealDraft.date || this.state.selectedDietDate || todayISO(),
+      time: mealDraft.time || nowHHMM(),
+      mealName: (mealDraft.mealName || 'Logged Meal').trim(),
+      mealType: mealDraft.mealType || 'Meal',
+      source: mealDraft.source || (photoId ? 'photo' : 'manual'),
+      photoId,
+      items: cleanItems,
+      totals,
+      createdAt: mealDraft.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    const existingIdx = this.meals.findIndex((m) => m.id === id);
+    if (existingIdx >= 0) {
+      this.meals[existingIdx] = mealRecord;
+    } else {
+      this.meals.push(mealRecord);
+    }
+    this.meals.sort((a, b) => {
+      const c = (a.date || '').localeCompare(b.date || '');
+      return c !== 0 ? c : (a.time || '').localeCompare(b.time || '');
+    });
+
+    await db.putMeal(mealRecord);
+    this._notify();
+    return mealRecord;
+  }
+
+  async deleteMeal(mealId) {
+    const existing = this.meals.find((m) => m.id === mealId);
+    if (!existing) return;
+    this.meals = this.meals.filter((m) => m.id !== mealId);
+    if (existing.photoId) {
+      this.photos.delete(existing.photoId);
+    }
+    await db.deleteMeal(mealId, existing.photoId || null);
+    this._notify();
+  }
+
+  getDayNutritionSummary(isoDate = todayISO()) {
+    const targets = this.getDateNutritionTargets(isoDate);
+    const meals = this.getMealsForDate(isoDate);
+    const eaten = meals.reduce(
+      (acc, m) => ({
+        kcal: acc.kcal + (m.totals?.kcal || 0),
+        protein: +(acc.protein + (m.totals?.protein || 0)).toFixed(1),
+        carbs: +(acc.carbs + (m.totals?.carbs || 0)).toFixed(1),
+        fat: +(acc.fat + (m.totals?.fat || 0)).toFixed(1),
+      }),
+      { kcal: 0, protein: 0, carbs: 0, fat: 0 }
+    );
+
+    const remaining = {
+      kcal: targets.kcal - eaten.kcal,
+      protein: +(targets.protein - eaten.protein).toFixed(1),
+      carbs: +(targets.carbs - eaten.carbs).toFixed(1),
+      fat: +(targets.fat - eaten.fat).toFixed(1),
+    };
+
+    const pct = {
+      kcal: targets.kcal > 0 ? Math.min(100, Math.round((eaten.kcal / targets.kcal) * 100)) : 0,
+      protein:
+        targets.protein > 0
+          ? Math.min(100, Math.round((eaten.protein / targets.protein) * 100))
+          : 0,
+      carbs:
+        targets.carbs > 0 ? Math.min(100, Math.round((eaten.carbs / targets.carbs) * 100)) : 0,
+      fat: targets.fat > 0 ? Math.min(100, Math.round((eaten.fat / targets.fat) * 100)) : 0,
+    };
+
+    return {
+      date: isoDate,
+      targets,
+      eaten,
+      remaining,
+      pct,
+      overKcal: eaten.kcal > targets.kcal,
+      mealsCount: meals.length,
+      meals,
+    };
+  }
+
+  /** Recent 7 days calorie & protein adherence for Antigravity Coach Sync */
+  getNutritionAdherence7d() {
+    const today = todayISO();
+    const days = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = addDaysISO(today, -i);
+      const s = this.getDayNutritionSummary(d);
+      if (s.mealsCount > 0) {
+        days.push({
+          date: d,
+          dayType: s.targets.dayType,
+          targetKcal: s.targets.kcal,
+          eatenKcal: s.eaten.kcal,
+          targetProteinG: s.targets.protein,
+          eatenProteinG: s.eaten.protein,
+          eatenCarbsG: s.eaten.carbs,
+          eatenFatG: s.eaten.fat,
+          mealsCount: s.mealsCount,
+        });
+      }
+    }
+
+    const daysLogged = days.length;
+    const avgKcal =
+      daysLogged > 0 ? Math.round(days.reduce((a, b) => a + b.eatenKcal, 0) / daysLogged) : null;
+    const avgProteinG =
+      daysLogged > 0
+        ? +(days.reduce((a, b) => a + b.eatenProteinG, 0) / daysLogged).toFixed(1)
+        : null;
+    const proteinHitDays = days.filter((d) => d.eatenProteinG >= d.targetProteinG * 0.9).length;
+    const kcalWithinTargetDays = days.filter(
+      (d) => Math.abs(d.eatenKcal - d.targetKcal) <= 150 || d.eatenKcal <= d.targetKcal + 75
+    ).length;
+
+    return {
+      daysLogged,
+      avgKcal,
+      avgProteinG,
+      proteinHitDays,
+      proteinHitRatePct: daysLogged > 0 ? Math.round((proteinHitDays / daysLogged) * 100) : null,
+      kcalWithinTargetDays,
+      recentDays: days,
+    };
+  }
+
+  /** Unique recently logged USDA foods for 1-tap manual repeat logging */
+  getRecentUsdaFoods(limit = 10) {
+    const seen = new Set();
+    const out = [];
+    for (let i = this.meals.length - 1; i >= 0; i--) {
+      for (const item of this.meals[i].items || []) {
+        const key = item.usda?.fdcId || item.usda?.description;
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        out.push({
+          ...item.usda,
+          lastGrams: item.grams,
+        });
+        if (out.length >= limit) return out;
+      }
+    }
+    return out;
+  }
+
+  // ---------- COACH PATCHES ----------
+
   applyCoachPatch(validatedPatch) {
     const entry = {
       ...validatedPatch,
       appliedAt: new Date().toISOString(),
     };
-    // Replace if same patchId existed, else append
     const existingIdx = this.state.appliedPatches.findIndex(
       (p) => p.patchId === entry.patchId
     );
@@ -474,7 +881,6 @@ class CadenceStore {
       this.state.appliedPatches.push(entry);
     }
 
-    // Handle meta operations like set_tour_date
     for (const op of entry.operations || []) {
       if (op.op === 'set_tour_date' && op.tourDate) {
         this.state.tourDate = op.tourDate;
@@ -482,6 +888,10 @@ class CadenceStore {
     }
 
     this._effectivePlan = applyPatchesToPlan(BASE_PLAN, this.state.appliedPatches);
+    this._effectiveDietTargets = applyDietPatches(
+      this.state.dietTargets,
+      this.state.appliedPatches
+    );
     this._save();
   }
 
@@ -490,12 +900,15 @@ class CadenceStore {
       (p) => p.patchId !== patchId
     );
     this._effectivePlan = applyPatchesToPlan(BASE_PLAN, this.state.appliedPatches);
+    this._effectiveDietTargets = applyDietPatches(
+      this.state.dietTargets,
+      this.state.appliedPatches
+    );
     this._save();
   }
 
-  /**
-   * 12-week progress metrics & tour countdown
-   */
+  // ---------- 12-WEEK PROGRESS STATS ----------
+
   getProgressStats() {
     const plan = this._effectivePlan;
     let completedDays = 0;
@@ -528,7 +941,6 @@ class CadenceStore {
       });
     }
 
-    // Calculate current streak of consecutive completed plan days ending at latest completed day
     let streak = 0;
     const allDays = plan.weeks.flatMap((w) => w.days);
     let lastDoneIdx = -1;

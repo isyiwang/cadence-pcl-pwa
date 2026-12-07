@@ -1,37 +1,37 @@
-# Cadence · PCL-Safe PPL & 420-Mile Tour PWA
+# Cadence · PCL-Safe Training & Cut Nutrition PWA
 
-A **Crisp Minimalist Light** mobile-first Progressive Web App pre-loaded with a **12-week PCL-safe Push/Pull/Legs + 420-mile (7×60 mi) bike tour** training plan.
+A **Crisp Minimalist Light** (Apple Health / Strava-inspired) mobile-first Progressive Web App pre-loaded with your **12-week PCL-safe PPL + 420-mile (7×60 mi) bike tour** plan and **data-driven USDA FoodData Central cut nutrition tracker** (`172 lbs → 160 lbs, 5'9", ~25% → 17% BF`).
 
 **Live App (GitHub Pages):** https://isyiwang.github.io/cadence-pcl-pwa/
 
 ---
 
-## Core Features
+## 3-Tab Navigation
 
-- **Strictly Check-Off Focused (No Editing Clutter)** — Fast 1-tap set check-offs and ride logging with lbs & miles, capped at **≤ 60 min/day** across all 84 days.
-- **PCL-Safe Programming** — Quad-dominant lower-body strength (0–75° controlled flexion, TKEs, isometric Spanish squats, box goblet squats, controlled leg press, vertical-shin hip thrusts) with **zero open-chain hamstring curls**, paired with high-cadence (88–95 RPM) seated cycling.
-- **Last-Session Weight/Rep Memory** — Automatically remembers your previous session's `lbs × reps` per exercise and pre-fills the next session.
-- **Floating Rest Timer** — Auto-launches on set check-off (with presets `45s / 60s / 90s / 120s`, `-15s / +15s`, pause, and Web Audio chime), timestamp-anchored so it stays accurate even if the phone screen locks.
-- **Guided Cycling Interval Timer with Audio Cues** — Step-by-step zone/RPM/RPE interval player with offline Web Audio countdown pips & transition chimes, clickable block timeline, and Screen Wake Lock.
-- **PCL Knee Pain & Swelling Check-In** — 2-tap daily pain (0–10) & swelling check-in with automatic Green / Amber / Red PCL traffic-light guidance and trend history.
-- **12-Week Progress & 420-Mile Tour Countdown** — Tour countdown hero card, cumulative miles vs. plan chart, adherence & streak tracking, PCL trend, and strength memory summary.
-- **Offline Service Worker** — Precaches the complete app shell, plan data, icons, and styles for 100% offline gym and trail use.
-- **Two-Way Antigravity Coach Sync**:
-  - **1-Tap Progress Snapshot (`CADENCE_SNAPSHOT_V1`)** — Copies a compact JSON + prompt summary of adherence, miles, latest lifts (lbs), and PCL knee trends.
-  - **`CADENCE_PATCH_V1` JSON Patch Applier with Live Preview** — Paste coach JSON (or full markdown replies), inspect every Before → After diff live (with automatic 60-min cap & PCL safety validation), apply cleanly, and undo any patch in 1 tap.
+1. **Home** — Clean daily overview:
+   - Days left to the 7-day, 420-mile bike tour + overall 12-week progress & mileage chart.
+   - Today's workout summary card with completion ring and 1-tap jump into **Exercise**.
+   - Today's nutrition summary card (Calories & P/C/F eaten vs. remaining) with 1-tap photo snap or USDA log.
+   - Today's PCL knee check-in status & quick Antigravity Coach Sync.
+2. **Exercise** — Complete 12-week PCL-safe PPL + cycling tracker (`Workout` / `12-Week Plan` switcher):
+   - Strictly check-off focused, **≤ 60 min/day**, `lbs` & `miles`, zero open-chain hamstring curls.
+   - **Last-Session Weight/Rep Memory**, **Floating Rest Timer**, **Guided Cycling Interval Timer with Web Audio cues**, and **PCL Knee Pain/Swelling Check-In**.
+3. **Diet** — Daily cut nutrition tracker (`172 → 160 lbs`):
+   - Smart daily targets: **~1,900 kcal** on Lifting/Rest days, **~2,150 kcal** on hard Cycling days (Tue/Thu/Sat), targeting **155g Protein / ~195g Carbs / ~60g Fat** (fully editable in Settings, with **Week 12 Taper** reminder & switch to **~2,500 kcal maintenance**).
+   - Dual **Eaten vs. Remaining** summary for Calories, Protein, Carbs, and Fat with day switcher.
+   - Chronological daily meal list with compressed photo thumbnails, itemized USDA macros, and Edit/Delete.
 
-## Install on iOS / Android
+## Two-Step Photo-to-Macro Pipeline (No Hallucinated Macros)
 
-1. Open https://isyiwang.github.io/cadence-pcl-pwa/ in Safari (iOS) or Chrome (Android).
-2. Tap **Share → Add to Home Screen** (iOS) or **Menu → Install App** (Android).
-3. Launch from your Home Screen for full-screen offline use.
+1. **Step 1 — Vision Identification Only (`js/nutrition-ai.js`)**: Snap a meal photo (`capture="environment"`) or pick from your gallery. Gemini Vision (using your locally stored API key in Settings) **only** identifies each visible food item, generates clean USDA queries, and estimates edible gram weights + confidence. It never estimates calories or macros.
+2. **Step 2 — Exact USDA FoodData Central Math (`js/usda.js`)**: Each item is looked up against **USDA FoodData Central** (`Foundation`, `SR Legacy`, `Survey (FNDDS)`), computing exact calories, protein, carbs, and fat mathematically from official per-100g data.
+3. **Step 3 — Editable Review & Swap Screen**: Adjust gram weights with live recalculation, swap any USDA match from live FDC search, or add/remove items before saving.
+4. **Quick Manual USDA Search**: Search USDA FoodData Central directly anytime without a photo, plus 1-tap recent USDA food repeat logging.
 
-## `CADENCE_PATCH_V1` Schema Reference
+## Storage, Offline & Coach Sync
 
-Supported operations in `operations[]`:
-- `update_exercise` — adjust `sets`, `reps`, `restSec`, or `cue` for an `exerciseId` in `scope` (`dayKey`, `week`, `fromWeek`, or `all`).
-- `replace_exercise` — swap an exercise for a PCL-safe alternative (open-chain hamstring curls are blocked automatically).
-- `update_ride` — adjust `targetMiles`, `scaleMiles`, `title`, `zoneFocus`, `targetRpm`, `pclCue`, or `intervals` (enforces ≤ 60 min/day).
-- `scale_week_load` — scale an entire week's ride miles and/or strength sets (`week`, `rideMilesFactor`, `strengthSetsDelta`, `note`).
-- `set_day_note` — attach a Coach Directive banner to a specific day or week.
-- `set_tour_date` — update the 420-mile tour departure date (`YYYY-MM-DD`).
+- **IndexedDB (`js/db.js`)**: Stores compressed meal photos, full chronological meal logs, USDA search cache, and mirrored workout state (avoiding `localStorage` quota limits).
+- **Offline Service Worker (`sw.js`, `cadence-pcl-v2.0.0`)**: Precaches the entire app shell and includes an offline USDA SR Legacy staple fallback cache.
+- **Two-Way Antigravity Coach Sync (`js/sync.js`)**:
+  - **1-Tap Snapshot (`CADENCE_SNAPSHOT_V1`)** includes training adherence, lift memory, PCL knee trend, AND 7-day calorie & protein adherence.
+  - **`CADENCE_PATCH_V1` Applier** supports live diff previews and 1-tap undo for both training ops and `update_diet_targets`.

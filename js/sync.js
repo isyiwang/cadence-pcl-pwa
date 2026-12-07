@@ -1,7 +1,7 @@
 /**
  * Two-Way Antigravity Coach Sync
- * 1) 1-Tap Progress Snapshot Export (CADENCE_SNAPSHOT_V1)
- * 2) CADENCE_PATCH_V1 JSON Patch Validator, Live Diff Preview & Deterministic Plan Applier
+ * 1) 1-Tap Progress Snapshot Export (CADENCE_SNAPSHOT_V1) — Training + PCL Knee + Daily Diet Adherence
+ * 2) CADENCE_PATCH_V1 JSON Patch Validator, Live Diff Preview & Deterministic Applier
  */
 
 import { EXERCISE_CATALOG, PLAN_META, dayKeyToIndex } from './plan.js';
@@ -14,10 +14,10 @@ export const PATCH_SCHEMA = 'CADENCE_PATCH_V1';
  */
 export const EXAMPLE_PATCH_V1 = {
   schema: PATCH_SCHEMA,
-  patchId: 'coach-pcl-tune-01',
+  patchId: 'coach-pcl-fuel-tune-01',
   createdAt: new Date().toISOString().slice(0, 10),
   coachSummary:
-    'Mild PCL stiffness detected: reduce Week 2 Leg Press sets (3→2) with +30s rest, ease Week 2 Sat Tour Sim ride by 15% miles, and add a cadence check reminder.',
+    'Mild PCL stiffness + strong deficit adherence: reduce W2D5 Leg Press sets (3→2) with +30s rest, ease W2D6 Tour Sim miles by 15%, and bump hard cycling day fuel to 2,200 kcal.',
   operations: [
     {
       op: 'update_exercise',
@@ -35,6 +35,13 @@ export const EXAMPLE_PATCH_V1 = {
       changes: {
         scaleMiles: 0.85,
         pclCue: 'Stay strictly Z1–Z2 at 90–95 RPM today. Keep knees completely quiet.',
+      },
+    },
+    {
+      op: 'update_diet_targets',
+      changes: {
+        hardCyclingKcal: 2200,
+        proteinG: 160,
       },
     },
     {
@@ -87,9 +94,36 @@ function recomputePlanTotals(plan) {
 }
 
 /**
+ * Compute effective diet targets after applying any update_diet_targets patch ops.
+ */
+export function applyDietPatches(baseDietTargets, appliedPatches = []) {
+  const targets = { ...baseDietTargets };
+  for (const patch of appliedPatches) {
+    if (!patch || !Array.isArray(patch.operations)) continue;
+    for (const op of patch.operations) {
+      if (op.op === 'update_diet_targets' && op.changes) {
+        for (const key of [
+          'liftingRestKcal',
+          'hardCyclingKcal',
+          'taperKcal',
+          'proteinG',
+          'carbsG',
+          'fatG',
+        ]) {
+          if (op.changes[key] != null) {
+            targets[key] = Math.round(Number(op.changes[key]));
+          }
+        }
+      }
+    }
+  }
+  return targets;
+}
+
+/**
  * Apply a single validated operation onto a mutable cloned plan, returning human-readable diff entries.
  */
-function applyOperationToPlan(plan, op) {
+function applyOperationToPlan(plan, op, currentDietTargets = null) {
   const diffs = [];
 
   if (op.op === 'update_exercise') {
@@ -303,6 +337,33 @@ function applyOperationToPlan(plan, op) {
       before: 'Current setting',
       after: op.tourDate,
     });
+  } else if (op.op === 'update_diet_targets') {
+    const changes = op.changes || {};
+    const labels = {
+      liftingRestKcal: ['Lifting/Rest kcal', 'kcal'],
+      hardCyclingKcal: ['Cycling Day kcal', 'kcal'],
+      taperKcal: ['W12 Taper kcal', 'kcal'],
+      proteinG: ['Protein', 'g'],
+      carbsG: ['Base Carbs', 'g'],
+      fatG: ['Fat', 'g'],
+    };
+    const beforeParts = [];
+    const afterParts = [];
+    for (const [k, [lbl, unit]] of Object.entries(labels)) {
+      if (changes[k] != null) {
+        const curVal = currentDietTargets ? currentDietTargets[k] : '—';
+        beforeParts.push(`${lbl} ${curVal}${unit}`);
+        afterParts.push(`${lbl} ${Math.round(Number(changes[k]))}${unit}`);
+      }
+    }
+    if (afterParts.length > 0) {
+      diffs.push({
+        kind: 'diet',
+        target: 'Daily Nutrition Targets',
+        before: beforeParts.join(' · '),
+        after: afterParts.join(' · '),
+      });
+    }
   }
 
   return diffs;
@@ -331,11 +392,9 @@ export function parsePatchInput(rawText) {
   }
 
   const trimmed = rawText.trim();
-  // Try fenced ```json block first
   const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenceMatch ? fenceMatch[1].trim() : trimmed;
 
-  // Fallback: locate outermost { ... }
   const firstBrace = candidate.indexOf('{');
   const lastBrace = candidate.lastIndexOf('}');
   const jsonSlice =
@@ -354,8 +413,14 @@ export function parsePatchInput(rawText) {
 /**
  * Validate a CADENCE_PATCH_V1 payload and build a Live Diff Preview without mutating state.
  */
-export function validateAndPreviewPatch(rawInput, basePlan, existingPatches = []) {
-  const parsedRes = typeof rawInput === 'string' ? parsePatchInput(rawInput) : { ok: true, data: rawInput };
+export function validateAndPreviewPatch(
+  rawInput,
+  basePlan,
+  existingPatches = [],
+  currentDietTargets = null
+) {
+  const parsedRes =
+    typeof rawInput === 'string' ? parsePatchInput(rawInput) : { ok: true, data: rawInput };
   if (!parsedRes.ok) {
     return { ok: false, errors: [parsedRes.error], warnings: [], diffs: [] };
   }
@@ -389,6 +454,7 @@ export function validateAndPreviewPatch(rawInput, basePlan, existingPatches = []
     'scale_week_load',
     'set_day_note',
     'set_tour_date',
+    'update_diet_targets',
   ]);
 
   if (Array.isArray(patch.operations)) {
@@ -414,23 +480,39 @@ export function validateAndPreviewPatch(rawInput, basePlan, existingPatches = []
           errors.push(`Operation #${idx + 1}: missing "replacement.id".`);
         }
         const badName = `${op.replacement?.id || ''} ${op.replacement?.name || ''}`.toLowerCase();
-        if (badName.includes('hamstring_curl') || badName.includes('leg_curl') || badName.includes('leg curl')) {
-          errors.push(`Operation #${idx + 1}: PCL Safety Block — open-chain hamstring curls are forbidden.`);
+        if (
+          badName.includes('hamstring_curl') ||
+          badName.includes('leg_curl') ||
+          badName.includes('leg curl')
+        ) {
+          errors.push(
+            `Operation #${idx + 1}: PCL Safety Block — open-chain hamstring curls are forbidden.`
+          );
         }
       }
 
       if (op.op === 'update_ride') {
-        if (!op.scope || (!op.scope.dayKey && !op.scope.week && !op.scope.fromWeek && !op.scope.all)) {
-          errors.push(`Operation #${idx + 1}: update_ride requires a "scope" (e.g. { "dayKey": "W2D6" }).`);
+        if (
+          !op.scope ||
+          (!op.scope.dayKey && !op.scope.week && !op.scope.fromWeek && !op.scope.all)
+        ) {
+          errors.push(
+            `Operation #${idx + 1}: update_ride requires a "scope" (e.g. { "dayKey": "W2D6" }).`
+          );
         }
         if (op.changes?.scaleMiles != null && (op.changes.scaleMiles <= 0 || op.changes.scaleMiles > 1.5)) {
           errors.push(`Operation #${idx + 1}: scaleMiles must be between 0.1 and 1.5.`);
         }
         if (Array.isArray(op.changes?.intervals)) {
-          const totalSec = op.changes.intervals.reduce((a, b) => a + (Number(b.durationSec) || 0), 0);
+          const totalSec = op.changes.intervals.reduce(
+            (a, b) => a + (Number(b.durationSec) || 0),
+            0
+          );
           if (totalSec > PLAN_META.maxDailyMinutes * 60) {
             errors.push(
-              `Operation #${idx + 1}: intervals total ${Math.round(totalSec / 60)} min, exceeding strict 60-min/day cap.`
+              `Operation #${idx + 1}: intervals total ${Math.round(
+                totalSec / 60
+              )} min, exceeding strict 60-min/day cap.`
             );
           }
           if (totalSec <= 0) {
@@ -450,6 +532,31 @@ export function validateAndPreviewPatch(rawInput, basePlan, existingPatches = []
           errors.push(`Operation #${idx + 1}: "tourDate" must be YYYY-MM-DD.`);
         }
       }
+
+      if (op.op === 'update_diet_targets') {
+        const ch = op.changes || {};
+        const validKeys = [
+          'liftingRestKcal',
+          'hardCyclingKcal',
+          'taperKcal',
+          'proteinG',
+          'carbsG',
+          'fatG',
+        ];
+        const hasAny = validKeys.some((k) => ch[k] != null);
+        if (!hasAny) {
+          errors.push(`Operation #${idx + 1}: update_diet_targets needs at least one target field.`);
+        }
+        if (ch.liftingRestKcal != null && (ch.liftingRestKcal < 1200 || ch.liftingRestKcal > 4000)) {
+          errors.push(`Operation #${idx + 1}: liftingRestKcal must be 1200–4000.`);
+        }
+        if (ch.hardCyclingKcal != null && (ch.hardCyclingKcal < 1400 || ch.hardCyclingKcal > 4500)) {
+          errors.push(`Operation #${idx + 1}: hardCyclingKcal must be 1400–4500.`);
+        }
+        if (ch.proteinG != null && (ch.proteinG < 80 || ch.proteinG > 280)) {
+          errors.push(`Operation #${idx + 1}: proteinG must be 80–280.`);
+        }
+      }
     });
   }
 
@@ -461,7 +568,7 @@ export function validateAndPreviewPatch(rawInput, basePlan, existingPatches = []
   const currentPlan = applyPatchesToPlan(basePlan, existingPatches);
   const allDiffs = [];
   for (const op of patch.operations) {
-    const opDiffs = applyOperationToPlan(currentPlan, op);
+    const opDiffs = applyOperationToPlan(currentPlan, op, currentDietTargets);
     allDiffs.push(...opDiffs);
   }
   recomputePlanTotals(currentPlan);
@@ -483,13 +590,23 @@ export function validateAndPreviewPatch(rawInput, basePlan, existingPatches = []
 }
 
 /**
- * Build a 1-tap Coach Progress Snapshot (CADENCE_SNAPSHOT_V1) ready to paste to Antigravity Coach.
+ * Build a 1-tap Coach Progress Snapshot (CADENCE_SNAPSHOT_V1) including training, PCL knee,
+ * AND recent daily calorie & protein adherence.
  */
 export function buildCoachSnapshot(state, effectivePlan, helpers) {
   const stats = helpers.getProgressStats();
   const kneeTrend = helpers.getKneeSummary();
-  const memoryMap = {};
+  const nutritionAdherence = helpers.getNutritionAdherence7d
+    ? helpers.getNutritionAdherence7d()
+    : null;
+  const todayNutrition = helpers.getTodayNutritionSummary
+    ? helpers.getTodayNutritionSummary()
+    : null;
+  const effectiveDiet = helpers.getEffectiveDietTargets
+    ? helpers.getEffectiveDietTargets()
+    : state.dietTargets;
 
+  const memoryMap = {};
   for (const exId of Object.keys(EXERCISE_CATALOG)) {
     const mem = helpers.getLastSessionMemory(exId, null);
     if (mem) {
@@ -502,9 +619,12 @@ export function buildCoachSnapshot(state, effectivePlan, helpers) {
     }
   }
 
-  // Gather recent 10 logged days sorted chronologically
   const recentSessions = Object.entries(state.logs || {})
-    .filter(([, log]) => log && (log.completed || log.actualMiles != null || Object.keys(log.sets || {}).length > 0))
+    .filter(
+      ([, log]) =>
+        log &&
+        (log.completed || log.actualMiles != null || Object.keys(log.sets || {}).length > 0)
+    )
     .sort((a, b) => dayKeyToIndex(b[0]) - dayKeyToIndex(a[0]))
     .slice(0, 10)
     .map(([dayKey, log]) => ({
@@ -534,6 +654,25 @@ export function buildCoachSnapshot(state, effectivePlan, helpers) {
       milesLogged: stats.totalMilesLogged,
       milesPlanned12W: effectivePlan.meta.totalPlannedMiles,
     },
+    nutrition: {
+      cutGoal: '172 lbs -> 160 lbs (5\'9", ~25% -> 17% BF)',
+      targets: effectiveDiet,
+      today: todayNutrition
+        ? {
+            date: todayNutrition.date,
+            dayType: todayNutrition.targets.dayTypeLabel,
+            targetKcal: todayNutrition.targets.kcal,
+            eatenKcal: todayNutrition.eaten.kcal,
+            remainingKcal: todayNutrition.remaining.kcal,
+            targetProteinG: todayNutrition.targets.protein,
+            eatenProteinG: todayNutrition.eaten.protein,
+            eatenCarbsG: todayNutrition.eaten.carbs,
+            eatenFatG: todayNutrition.eaten.fat,
+            mealsLogged: todayNutrition.mealsCount,
+          }
+        : null,
+      adherence7d: nutritionAdherence,
+    },
     pclKnee: {
       todayStatus: kneeTrend.todayStatus,
       avgPain7d: kneeTrend.avgPain7d,
@@ -547,9 +686,9 @@ export function buildCoachSnapshot(state, effectivePlan, helpers) {
   };
 
   const clipboardText = [
-    'Antigravity Coach — Here is my Cadence PCL-Safe Training Snapshot.',
-    'Review my adherence, lbs/miles progression, and PCL knee pain/swelling trend.',
-    'If any plan adjustments are needed (max 60 min/day, PCL-safe, lbs & miles), reply with a `CADENCE_PATCH_V1` JSON block using ops: `update_exercise`, `replace_exercise`, `update_ride`, `scale_week_load`, `set_day_note`, or `set_tour_date`.',
+    'Antigravity Coach — Here is my Cadence Training + Diet Snapshot.',
+    'Review my 12-week PCL-safe PPL & cycling adherence, lbs/miles progression, PCL knee pain/swelling trend, and daily calorie & protein cut adherence (172 -> 160 lbs).',
+    'If any training or nutrition adjustments are needed (max 60 min/day, PCL-safe, lbs & miles), reply with a `CADENCE_PATCH_V1` JSON block using ops: `update_exercise`, `replace_exercise`, `update_ride`, `scale_week_load`, `set_day_note`, `set_tour_date`, or `update_diet_targets`.',
     '',
     '```json',
     JSON.stringify(snapshotObj, null, 2),

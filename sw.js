@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cadence-pcl-v1.0.0';
+const CACHE_NAME = 'cadence-pcl-v2.0.0';
 
 const CORE_ASSETS = [
   './',
@@ -8,6 +8,9 @@ const CORE_ASSETS = [
   './js/app.js',
   './js/plan.js',
   './js/store.js',
+  './js/db.js',
+  './js/usda.js',
+  './js/nutrition-ai.js',
   './js/audio.js',
   './js/timers.js',
   './js/sync.js',
@@ -48,6 +51,14 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
+
+  // Never intercept external nutrition/vision APIs (always live network)
+  if (
+    url.hostname === 'api.nal.usda.gov' ||
+    url.hostname === 'generativelanguage.googleapis.com'
+  ) {
+    return;
+  }
 
   // Same-origin app shell & assets: Cache-first with background refresh
   if (url.origin === self.location.origin) {

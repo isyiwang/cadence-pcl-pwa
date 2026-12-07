@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Cadence · 12-Week PCL-Safe PPL &amp; 420-Mi Tour</title>
-  <meta name="description" content="Crisp minimalist mobile PWA for 12-week PCL-safe PPL strength and 420-mile (7x60 mi) bike tour training. Max 1 hr/day, lbs &amp; miles, offline-first, two-way Antigravity Coach Sync." />
-  <meta name="theme-color" content="#F7F7F5" />
+  <title>Cadence · PCL-Safe Training &amp; Cut Nutrition</title>
+  <meta name="description" content="Crisp minimalist mobile PWA for 12-week PCL-safe PPL + 420-mile bike tour training and USDA-backed photo-to-macro cut nutrition tracking." />
+  <meta name="theme-color" content="#F6F7F9" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Cadence" />
@@ -30,7 +30,7 @@
               <circle cx="16" cy="16" r="9.5" stroke="#FFFFFF" stroke-opacity="0.25" stroke-width="2.2" />
               <circle cx="16" cy="16" r="9.5" stroke="#F7F7F5" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="45 60" transform="rotate(-135 16 16)" />
               <path d="M16 16 L21.5 10.5" stroke="#F7F7F5" stroke-width="2.2" stroke-linecap="round" />
-              <circle cx="16" cy="16" r="2" fill="#8FD3B6" />
+              <circle cx="16" cy="16" r="2" fill="#6EE7B7" />
             </svg>
           </div>
           <div class="brand-text">
@@ -41,16 +41,26 @@
 
         <div class="header-pills">
           <span id="offline-indicator" class="offline-chip" hidden>Offline</span>
-          <button id="header-rest-btn" class="icon-btn" type="button" title="Start 90s Rest Timer" aria-label="Start Rest Timer">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <button id="header-rest-btn" class="icon-btn" type="button" title="Floating Rest Timer" aria-label="Floating Rest Timer">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="13" r="8"></circle>
               <path d="M12 9v4l2.5 1.5"></path>
               <path d="M9 2h6"></path>
             </svg>
           </button>
-          <button id="header-tour-pill" class="tour-pill" type="button" title="View Tour Countdown">
-            <span>Tour</span>
-            <span class="mono" id="header-days-left">84d</span>
+          <button id="header-coach-btn" class="icon-btn" type="button" title="Antigravity Coach Sync" aria-label="Antigravity Coach Sync">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="17 1 21 5 17 9"></polyline>
+              <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+              <polyline points="7 23 3 19 7 15"></polyline>
+              <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+            </svg>
+          </button>
+          <button id="header-settings-btn" class="icon-btn" type="button" title="Settings &amp; API Keys" aria-label="Settings">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
           </button>
         </div>
       </div>
@@ -62,40 +72,40 @@
     <!-- Floating Rest Timer Mount -->
     <div id="floating-rest-root"></div>
 
-    <!-- Bottom Tab Navigation -->
-    <nav class="bottom-nav" aria-label="Primary Navigation">
-      <button class="nav-tab active" data-tab="today" id="tab-today" type="button">
+    <!-- Modal / Sheet Mount (Meal Review, USDA Search, Coach Sync, Settings) -->
+    <div id="modal-root"></div>
+
+    <!-- Hidden Native Photo Capture & Gallery Inputs -->
+    <input id="camera-file-input" type="file" accept="image/*" capture="environment" hidden />
+    <input id="gallery-file-input" type="file" accept="image/*" hidden />
+
+    <!-- Bottom Tab Navigation (Strictly 3 Tabs: Home, Exercise, Diet) -->
+    <nav class="bottom-nav bottom-nav-3" aria-label="Primary Navigation">
+      <button class="nav-tab active" data-tab="home" id="tab-home" type="button">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M9 11l3 3L22 4"></path>
-          <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+          <path d="M3 10.5L12 3l9 7.5"></path>
+          <path d="M5 9.5V20a1 1 0 0 0 1 1h4.5v-6h3v6H18a1 1 0 0 0 1-1V9.5"></path>
         </svg>
-        <span>Today</span>
+        <span>Home</span>
       </button>
-      <button class="nav-tab" data-tab="plan" id="tab-plan" type="button">
+      <button class="nav-tab" data-tab="exercise" id="tab-exercise" type="button">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="3" y="4" width="18" height="18" rx="2"></rect>
-          <line x1="16" y1="2" x2="16" y2="6"></line>
-          <line x1="8" y1="2" x2="8" y2="6"></line>
-          <line x1="3" y1="10" x2="21" y2="10"></line>
+          <path d="M6.5 6.5h11"></path>
+          <path d="M6.5 17.5h11"></path>
+          <path d="M12 6.5v11"></path>
+          <rect x="3" y="8" width="3.5" height="8" rx="1"></rect>
+          <rect x="17.5" y="8" width="3.5" height="8" rx="1"></rect>
         </svg>
-        <span>Plan</span>
+        <span>Exercise</span>
       </button>
-      <button class="nav-tab" data-tab="progress" id="tab-progress" type="button">
+      <button class="nav-tab" data-tab="diet" id="tab-diet" type="button">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <line x1="18" y1="20" x2="18" y2="10"></line>
-          <line x1="12" y1="20" x2="12" y2="4"></line>
-          <line x1="6" y1="20" x2="6" y2="14"></line>
+          <path d="M11 3v18"></path>
+          <path d="M7 3v5a4 4 0 0 0 8 0V3"></path>
+          <path d="M19 3v7a2 2 0 0 1-2 2h-1"></path>
+          <path d="M19 12v9"></path>
         </svg>
-        <span>Progress</span>
-      </button>
-      <button class="nav-tab" data-tab="coach" id="tab-coach" type="button">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="17 1 21 5 17 9"></polyline>
-          <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
-          <polyline points="7 23 3 19 7 15"></polyline>
-          <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
-        </svg>
-        <span>Coach</span>
+        <span>Diet</span>
       </button>
     </nav>
 
