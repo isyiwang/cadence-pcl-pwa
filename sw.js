@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cadence-pcl-v4.0.0';
+const CACHE_NAME = 'cadence-pcl-v4.0.1';
 
 const CORE_ASSETS = [
   './',
@@ -12,6 +12,7 @@ const CORE_ASSETS = [
   './js/nutrition-ai.js',
   './js/audio.js',
   './js/timers.js',
+  './js/timer-view.js',
   './js/sync.js',
   './assets/icon.svg',
   './assets/icon-192.png',

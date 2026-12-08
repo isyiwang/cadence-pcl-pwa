@@ -23,6 +23,7 @@ import {
 } from './store.js';
 import { audioEngine } from './audio.js';
 import { RestTimerController, CyclingIntervalController, formatMMSS } from './timers.js';
+import { updateFloatingRestTimerDOM, updateIntervalPlayerDOM } from './timer-view.js';
 import {
   EXAMPLE_PATCH_V1,
   buildCoachSnapshot,
@@ -202,49 +203,7 @@ function updateNavBar() {
 // ---------- Floating Rest Timer ----------
 function renderFloatingRestTimer(rs) {
   const restBtn = document.getElementById('header-rest-btn');
-  if (restBtn) restBtn.classList.toggle('active', rs.visible);
-
-  if (!rs.visible) {
-    floatingRestRoot.innerHTML = '';
-    return;
-  }
-
-  floatingRestRoot.innerHTML = `
-    <div class="floating-rest ${rs.finished ? 'finished' : ''}" role="region" aria-label="Floating Rest Timer">
-      <div class="rest-bar-top">
-        <div class="rest-left" data-rest-action="toggle-expand">
-          <div class="rest-time">${rs.finished ? 'GO!' : rs.formatted}</div>
-          <div>
-            <div style="font-size:12.5px;font-weight:700;line-height:1.2;">${esc(rs.label)}</div>
-            <div class="rest-meta">${rs.finished ? 'Rest complete · tap to close' : rs.expanded ? 'Tap to collapse' : 'Tap for presets'}</div>
-          </div>
-        </div>
-        <div class="rest-quick-actions">
-          ${
-            !rs.finished
-              ? `<button class="rest-pill-btn mono" data-rest-action="minus15" type="button">-15s</button>
-                 <button class="rest-pill-btn mono" data-rest-action="plus15" type="button">+15s</button>
-                 <button class="rest-pill-btn" data-rest-action="pause" type="button">${rs.running ? 'Pause' : 'Play'}</button>`
-              : `<button class="rest-pill-btn" data-rest-action="restart" type="button">Again</button>`
-          }
-          <button class="rest-pill-btn" data-rest-action="dismiss" type="button" aria-label="Dismiss rest timer">✕</button>
-        </div>
-      </div>
-      <div class="rest-progress-thin"><div style="width:${rs.progressPct.toFixed(1)}%"></div></div>
-      ${
-        rs.expanded
-          ? `<div class="rest-expanded-row">
-               <span style="font-size:11px;color:rgba(255,255,255,0.7);font-weight:600;">Presets</span>
-               <div style="display:flex;gap:6px;">
-                 ${[45, 60, 90, 120]
-                   .map((sec) => `<button class="rest-pill-btn mono" data-rest-preset="${sec}" type="button">${sec}s</button>`)
-                   .join('')}
-               </div>
-             </div>`
-          : ''
-      }
-    </div>
-  `;
+  updateFloatingRestTimerDOM(floatingRestRoot, rs, restBtn);
 }
 
 floatingRestRoot.addEventListener('click', (e) => {
@@ -440,120 +399,12 @@ function renderHomeTab() {
 }
 
 // ---------- Guided Cycling Interval Player ----------
-function buildIntervalPlayerHTML(dayObj, ts) {
-  const cur = ts.currentBlock;
-  if (!cur) return '';
-  const isAudioOn = store.state.audioEnabled;
-
-  return `
-    <section class="interval-player" aria-label="Guided Cycling Interval Timer">
-      <div class="interval-top">
-        <span class="zone-badge ${esc(cur.kind)}">${esc(cur.zone)} · RPE ${esc(cur.rpe)}</span>
-        <div style="display:flex;align-items:center;gap:4px;">
-          <button class="text-action-btn" data-interval-action="toggle-audio" type="button">
-            ${isAudioOn ? 'Audio On' : 'Muted'}
-          </button>
-          <button class="text-action-btn" data-interval-action="restart" type="button">Reset</button>
-          <button class="text-action-btn" data-interval-action="close" type="button">Hide</button>
-        </div>
-      </div>
-
-      <div class="interval-clock-wrap">
-        <div class="interval-block-name">${ts.finished ? 'Ride Complete' : esc(cur.label)}</div>
-        <div class="interval-clock">${ts.finished ? '00:00' : ts.blockFormatted}</div>
-        <div class="interval-targets">
-          <span>Cadence <strong class="mono">${esc(cur.rpm)} RPM</strong></span>
-          <span>·</span>
-          <span>Left <strong class="mono">${ts.totalRemainingFormatted}</strong></span>
-        </div>
-      </div>
-
-      <div class="ink-progress-track" style="margin:0;">
-        <div class="ink-progress-fill" style="width:${ts.blockPct.toFixed(1)}%"></div>
-      </div>
-
-      <div class="interval-cue-box">
-        ${ts.finished ? 'Great spin! Hydrate, stretch quads lightly, and check off your ride below.' : esc(cur.cue)}
-      </div>
-
-      <div class="interval-controls">
-        <button class="ctrl-square" data-interval-action="prev" type="button" aria-label="Previous Interval">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"></polygon><line x1="5" y1="19" x2="5" y2="5"></line></svg>
-        </button>
-        <button class="primary-btn cobalt-btn" data-interval-action="play-pause" type="button">
-          ${ts.finished ? 'Restart Ride Timer' : ts.running ? 'Pause Interval' : 'Start Interval'}
-        </button>
-        <button class="ctrl-square" data-interval-action="next" type="button" aria-label="Next Interval">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19"></line></svg>
-        </button>
-      </div>
-
-      <div class="interval-next-hint">
-        <span>Block ${ts.blockIndex + 1}/${ts.intervals.length} · ${ts.overallPct.toFixed(0)}%</span>
-        <span>${ts.nextBlock ? `Next: ${esc(ts.nextBlock.label)} (${Math.round(ts.nextBlock.durationSec / 60)}m)` : 'Final Block'}</span>
-      </div>
-
-      <div class="interval-timeline">
-        ${ts.intervals
-          .map((blk, i) => {
-            const cls = i === ts.blockIndex && !ts.finished ? 'current' : i < ts.blockIndex || ts.finished ? 'past' : '';
-            return `
-              <button class="timeline-row ${cls}" data-interval-jump="${i}" type="button">
-                <div class="timeline-left">
-                  <span class="timeline-title">${i + 1}. ${esc(blk.label)}</span>
-                  <span class="timeline-meta">${esc(blk.zone)} · ${esc(blk.rpm)} RPM · RPE ${esc(blk.rpe)}</span>
-                </div>
-                <span class="timeline-dur">${formatMMSS(blk.durationSec)}</span>
-              </button>
-            `;
-          })
-          .join('')}
-      </div>
-    </section>
-  `;
-}
-
 function renderIntervalPlayerInPlace(ts) {
   const mount = document.getElementById('interval-player-root');
   if (!mount) return;
   const day = getDayByKey(store.getPlan(), store.state.selectedDayKey);
   if (day.type !== 'cycling') return;
-
-  if (!ts.open) {
-    mount.innerHTML = `
-      <div class="card card-tight">
-        <div class="row-between" style="margin-bottom:10px;">
-          <div>
-            <div class="section-label" style="margin-bottom:2px;">Guided Cycling Timer</div>
-            <div class="small muted">${day.intervals.length} blocks · Web Audio transition cues</div>
-          </div>
-          <span class="meta-chip mono">${day.durationMin}m</span>
-        </div>
-        <button class="primary-btn cobalt-btn" id="open-interval-timer-btn" data-interval-action="open" type="button">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
-          <span>Launch Guided Interval Timer</span>
-        </button>
-        <div class="interval-timeline" style="margin-top:10px;">
-          ${day.intervals
-            .map(
-              (blk, i) => `
-              <div class="timeline-row" style="cursor:default;">
-                <div class="timeline-left">
-                  <span class="timeline-title">${i + 1}. ${esc(blk.label)}</span>
-                  <span class="timeline-meta">${esc(blk.zone)} · ${esc(blk.rpm)} RPM</span>
-                </div>
-                <span class="timeline-dur">${Math.round(blk.durationSec / 60)}m</span>
-              </div>
-            `
-            )
-            .join('')}
-        </div>
-      </div>
-    `;
-    return;
-  }
-
-  mount.innerHTML = buildIntervalPlayerHTML(day, ts);
+  updateIntervalPlayerDOM(mount, day, ts, store.state.audioEnabled);
 }
 
 // ---------- Exercise Strength Card Builder (With Sweaty-Thumb Steppers) ----------
