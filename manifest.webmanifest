@@ -1,13 +1,13 @@
 {
-  "name": "Cadence · PCL-Safe PPL & 420-Mi Tour",
+  "name": "Cadence · PCL-Safe Training & Cut Nutrition",
   "short_name": "Cadence",
-  "description": "12-week PCL-safe PPL strength + 420-mile (7x60 mi) bike tour training tracker. Max 1 hr/day, offline-first, lbs & miles.",
+  "description": "Neo-Ink Light mobile PWA for 12-week PCL-safe PPL + 420-mile bike tour training and Gemini photo/text cut nutrition.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#F7F7F5",
-  "theme_color": "#F7F7F5",
+  "background_color": "#FAF9F5",
+  "theme_color": "#FAF9F5",
   "categories": ["fitness", "health", "sports"],
   "icons": [
     {

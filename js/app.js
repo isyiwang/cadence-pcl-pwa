@@ -1,7 +1,11 @@
 /**
- * Cadence v2.1 — Main UI Controller & Reactive Renderer
- * 3-Tab Mobile PWA: Home | Exercise | Diet
- * Streamlined Diet: Upload/Snap Photo OR Type Meal -> Gemini -> Editable Review -> IndexedDB
+ * Cadence v3 — Neo-Ink Light Mobile PWA Controller
+ * Simplified 3-Tab Layout (Home | Exercise | Diet)
+ * - Sliding spring bottom nav + sculpted duotone icons
+ * - Unified inline Photo/Text -> Gemini composer bar
+ * - 1-tap PCL knee traffic-light strip
+ * - Quiet check-off strength checklist + Floating Rest Timer + Guided Cycling Interval Timer
+ * - Two-Way Antigravity Coach Sync
  */
 
 import { BASE_PLAN, dayKeyToIndex, getDayByKey, indexToDayKey } from './plan.js';
@@ -33,29 +37,25 @@ const ui = {
   activeTab: 'home', // 'home' | 'exercise' | 'diet'
   exerciseView: 'today', // 'today' | 'plan'
   planSelectedWeek: 1,
-  kneeFormExpanded: false,
+  kneeDetailOpen: false,
   kneeDraftPain: 0,
   kneeDraftSwelling: 'none',
   patchDraftText: '',
+  composerText: '',
   toastTimer: null,
 
-  // Active modal: null | 'ai_loading' | 'text_meal' | 'meal_review' | 'coach_sync' | 'settings' | 'photo_viewer'
+  // Active modal: null | 'ai_loading' | 'meal_review' | 'coach_sync' | 'settings' | 'photo_viewer'
   modal: null,
   aiStatusText: '',
   aiPreviewUrl: null,
   aiSourceText: '',
   aiError: null,
-
-  // Text meal input
-  textMealDraft: '',
-
-  // Editable meal draft (from Photo, Text, or Edit)
   mealDraft: null,
-
-  // Photo lightbox
   viewerPhotoUrl: null,
   viewerPhotoTitle: '',
 };
+
+const TAB_INDEX = { home: 0, exercise: 1, diet: 2 };
 
 // DOM References
 const mainEl = document.getElementById('main-content');
@@ -63,6 +63,7 @@ const floatingRestRoot = document.getElementById('floating-rest-root');
 const modalRoot = document.getElementById('modal-root');
 const headerSubEl = document.getElementById('header-subtitle');
 const offlineIndicatorEl = document.getElementById('offline-indicator');
+const navSliderEl = document.getElementById('nav-slider');
 const toastEl = document.getElementById('toast');
 const cameraInput = document.getElementById('camera-file-input');
 const galleryInput = document.getElementById('gallery-file-input');
@@ -81,26 +82,7 @@ function showToast(msg) {
   if (ui.toastTimer) window.clearTimeout(ui.toastTimer);
   ui.toastTimer = window.setTimeout(() => {
     toastEl.classList.remove('show');
-  }, 2600);
-}
-
-function buildRingSVG(pct, color = '#059669') {
-  const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
-  const r = 23;
-  const circ = 2 * Math.PI * r;
-  const dashOffset = circ * (1 - clamped / 100);
-  return `
-    <div class="ring-wrap">
-      <svg viewBox="0 0 58 58" aria-hidden="true">
-        <circle cx="29" cy="29" r="${r}" fill="none" stroke="#E5E8EE" stroke-width="5.5"></circle>
-        <circle cx="29" cy="29" r="${r}" fill="none" stroke="${color}" stroke-width="5.5"
-          stroke-linecap="round"
-          stroke-dasharray="${circ.toFixed(1)}"
-          stroke-dashoffset="${dashOffset.toFixed(1)}"></circle>
-      </svg>
-      <span class="ring-center">${clamped}%</span>
-    </div>
-  `;
+  }, 2400);
 }
 
 // ---------- Timers Initialization ----------
@@ -141,21 +123,32 @@ window.addEventListener('online', () => {
 });
 window.addEventListener('offline', () => {
   updateOnlineBadge();
-  showToast('Offline mode active — workouts cached');
+  showToast('Offline mode — workouts cached');
 });
 
-// ---------- Header Sync ----------
+// ---------- Header & Bottom Nav Slider ----------
 function renderHeader() {
   const plan = store.getPlan();
   const day = getDayByKey(plan, store.state.selectedDayKey);
-  const weekObj = plan.weeks[day.week - 1];
   const stats = store.getProgressStats();
   const dLeft = Math.max(0, stats.daysToTour);
+  const wPad = String(day.week).padStart(2, '0');
+  const dPad = String(day.dayOfWeek).padStart(2, '0');
 
-  headerSubEl.textContent = `W${day.week} · ${weekObj.phaseShort} · ${dLeft}d left`;
+  headerSubEl.textContent = `W${wPad} · D${dPad} · ${dLeft}D LEFT`;
 
   const restBtn = document.getElementById('header-rest-btn');
   restBtn.classList.toggle('active', restTimer.visible);
+}
+
+function updateNavBar() {
+  const idx = TAB_INDEX[ui.activeTab] ?? 0;
+  if (navSliderEl) {
+    navSliderEl.style.transform = `translateX(${idx * 100}%)`;
+  }
+  document.querySelectorAll('.nav-tab').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tab === ui.activeTab);
+  });
 }
 
 // ---------- Floating Rest Timer ----------
@@ -174,7 +167,7 @@ function renderFloatingRestTimer(rs) {
         <div class="rest-left" data-rest-action="toggle-expand">
           <div class="rest-time">${rs.finished ? 'GO!' : rs.formatted}</div>
           <div>
-            <div style="font-size:12.5px;font-weight:700;line-height:1.2;">${esc(rs.label)}</div>
+            <div style="font-size:12.5px;font-weight:800;line-height:1.2;">${esc(rs.label)}</div>
             <div class="rest-meta">${rs.finished ? 'Rest complete · tap to close' : rs.expanded ? 'Tap to collapse' : 'Tap for presets'}</div>
           </div>
         </div>
@@ -193,13 +186,10 @@ function renderFloatingRestTimer(rs) {
       ${
         rs.expanded
           ? `<div class="rest-expanded-row">
-               <span style="font-size:11.5px;color:rgba(255,255,255,0.72);font-weight:600;">Presets</span>
+               <span style="font-size:11px;color:rgba(255,255,255,0.72);font-weight:700;">PRESETS</span>
                <div style="display:flex;gap:6px;">
                  ${[45, 60, 90, 120]
-                   .map(
-                     (sec) =>
-                       `<button class="rest-pill-btn mono" data-rest-preset="${sec}" type="button">${sec}s</button>`
-                   )
+                   .map((sec) => `<button class="rest-pill-btn mono" data-rest-preset="${sec}" type="button">${sec}s</button>`)
                    .join('')}
                </div>
              </div>`
@@ -226,77 +216,105 @@ floatingRestRoot.addEventListener('click', (e) => {
   else if (act === 'dismiss') restTimer.dismiss();
 });
 
-// ---------- Shared PCL Knee Check-In Card Builder ----------
-function buildKneeCardHTML() {
-  const kneeEntry = store.getTodayKneeCheckIn();
-  const kneeStatus = evaluateKneeStatus(kneeEntry);
-  if (kneeEntry && !ui.kneeFormExpanded) {
-    ui.kneeDraftPain = kneeEntry.pain;
-    ui.kneeDraftSwelling = kneeEntry.swelling;
+// ---------- 1-Tap PCL Knee Traffic-Light Strip (Simplified!) ----------
+function buildKneeStripHTML() {
+  const entry = store.getTodayKneeCheckIn();
+  const status = evaluateKneeStatus(entry);
+  if (entry && !ui.kneeDetailOpen) {
+    ui.kneeDraftPain = entry.pain;
+    ui.kneeDraftSwelling = entry.swelling;
   }
 
   return `
-    <section class="card card-tight knee-card" aria-label="PCL Knee Pain and Swelling Check-In">
-      <div class="knee-header">
-        <div class="knee-title-row">
-          <span class="status-dot ${kneeStatus.level}"></span>
-          <strong style="font-size:13.5px;">PCL Knee Check-In</strong>
-          <span class="knee-status-badge ${kneeStatus.level}">${esc(kneeStatus.shortLabel)}</span>
+    <div class="knee-strip-wrap" aria-label="PCL Knee Status">
+      <div class="knee-strip-row">
+        <div style="min-width:0;">
+          <div class="section-label" style="margin:0;">PCL Knee</div>
+          <div class="small muted mono" style="font-size:11px;white-space:nowrap;">${entry ? `${entry.pain}/10 · ${entry.swelling}` : 'Tap to log'}</div>
         </div>
-        <button class="text-action-btn" data-action="toggle-knee-form" type="button">
-          ${ui.kneeFormExpanded ? 'Close' : kneeEntry ? 'Update' : 'Log'}
-        </button>
+        <div class="knee-pills">
+          <button class="knee-quick-pill ${status.level === 'green' ? 'active-green' : ''}" data-knee-quick="green" type="button">
+            <span class="dot-mini green"></span>Clear
+          </button>
+          <button class="knee-quick-pill ${status.level === 'amber' ? 'active-amber' : ''}" data-knee-quick="amber" type="button">
+            <span class="dot-mini amber"></span>Mild
+          </button>
+          <button class="knee-quick-pill ${status.level === 'red' ? 'active-red' : ''}" data-knee-quick="red" type="button">
+            <span class="dot-mini red"></span>Flare
+          </button>
+          <button class="text-action-btn mono" data-action="toggle-knee-detail" type="button" title="Exact 0-10 score">
+            ${ui.kneeDetailOpen ? '✕' : '0–10'}
+          </button>
+        </div>
       </div>
-      <p class="knee-guidance">${esc(kneeStatus.guidance)}</p>
+
       ${
-        ui.kneeFormExpanded || !kneeEntry
+        entry && status.level !== 'green'
+          ? `<div class="pcl-cue-line" style="font-size:12px;">${esc(status.guidance)}</div>`
+          : ''
+      }
+
+      ${
+        ui.kneeDetailOpen
           ? `
-        <div class="knee-form">
+        <div class="knee-detail-box">
           <div>
-            <div class="section-label" style="margin-bottom:6px;">Pain Level (0 = None · 7+ = High)</div>
+            <div class="section-label" style="margin-bottom:6px;">Exact Pain (0–7+)</div>
             <div class="pain-strip">
               ${[0, 1, 2, 3, 4, 5, 6, 7]
                 .map((p) => {
                   const isSel = ui.kneeDraftPain === p;
-                  const selCls = isSel
-                    ? p <= 2
-                      ? 'selected-green'
-                      : p <= 4
-                      ? 'selected-amber'
-                      : 'selected-red'
-                    : '';
-                  return `<button class="pain-btn ${selCls}" data-knee-pain="${p}" type="button">${p === 7 ? '7+' : p}</button>`;
+                  const cls = isSel ? (p <= 2 ? 'selected-green' : p <= 4 ? 'selected-amber' : 'selected-red') : '';
+                  return `<button class="pain-btn ${cls}" data-knee-pain="${p}" type="button">${p === 7 ? '7+' : p}</button>`;
                 })
                 .join('')}
             </div>
           </div>
           <div>
-            <div class="section-label" style="margin-bottom:6px;">Knee Swelling / Effusion</div>
+            <div class="section-label" style="margin-bottom:6px;">Swelling</div>
             <div class="swell-row">
               ${[
                 { id: 'none', label: 'None' },
                 { id: 'mild', label: 'Mild' },
                 { id: 'moderate', label: 'Moderate+' },
               ]
-                .map(
-                  (s) =>
-                    `<button class="seg-btn ${ui.kneeDraftSwelling === s.id ? 'active' : ''}" data-knee-swell="${s.id}" type="button">${s.label}</button>`
-                )
+                .map((s) => `<button class="seg-btn ${ui.kneeDraftSwelling === s.id ? 'active' : ''}" data-knee-swell="${s.id}" type="button">${s.label}</button>`)
                 .join('')}
             </div>
           </div>
-          <button class="primary-btn" data-action="save-knee" type="button" style="height:42px;">
-            Save Today’s PCL Check-In
-          </button>
+          <button class="primary-btn" data-action="save-knee" type="button" style="height:40px;">Save Check-In</button>
         </div>
       `
           : ''
       }
-    </section>
+    </div>
   `;
 }
 
-// ---------- TAB 1: HOME (Daily Overview) ----------
+// ---------- Unified Inline Photo + Text Meal Composer ----------
+function buildMealComposerHTML(placeholder = 'Type meal or snap photo…') {
+  return `
+    <div class="meal-composer" role="form" aria-label="Log meal by photo or text">
+      <button class="composer-icon-btn cam" data-action="snap-photo" type="button" title="Snap meal photo" aria-label="Snap meal photo">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+      </button>
+      <button class="composer-icon-btn" data-action="pick-gallery" type="button" title="Upload from gallery" aria-label="Upload from gallery">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>
+      </button>
+      <input
+        id="inline-meal-composer-input"
+        class="composer-input"
+        type="text"
+        placeholder="${esc(placeholder)}"
+        value="${esc(ui.composerText)}"
+        autocomplete="off"
+      />
+      <button class="composer-send-btn mono" id="inline-meal-send-btn" data-action="submit-inline-meal" type="button">LOG</button>
+    </div>
+  `;
+}
+
+// ---------- TAB 1: HOME (Simplified 2-Second Neo-Ink Glance) ----------
 function renderHomeTab() {
   const plan = store.getPlan();
   const stats = store.getProgressStats();
@@ -304,180 +322,88 @@ function renderHomeTab() {
   const day = getDayByKey(plan, dayKey);
   const workoutDone = store.getDayCompletionSummary(dayKey);
   const diet = store.getDayNutritionSummary(todayISO());
-  const adherence7d = store.getNutritionAdherence7d();
-  const maxWeekMiles = Math.max(
-    ...stats.weeklyStats.map((w) => Math.max(w.plannedMiles, w.loggedMiles)),
-    1
-  );
-
-  const kcalRingColor = diet.overKcal ? '#DC2626' : '#2563EB';
-  const workoutRingColor = day.type === 'cycling' ? '#2563EB' : '#059669';
+  const dLeft = Math.max(0, stats.daysToTour);
 
   mainEl.innerHTML = `
-    <!-- 1. Tour Countdown + 12-Week Progress Hero -->
-    <section class="countdown-hero" aria-label="420-Mile Bike Tour Countdown">
-      <div class="countdown-top">
-        <div>
-          <div class="countdown-num">${Math.max(0, stats.daysToTour)}<span style="font-size:18px;font-weight:600;margin-left:5px;">days</span></div>
-          <div class="countdown-label">To 7-Day, 420-Mile Bike Tour (${esc(store.state.tourDate)})</div>
-        </div>
-        <span class="tour-badge-dark mono">7 × 60 mi</span>
+    <!-- 1. Single Bold Hyper Cobalt Hero (Tour Countdown + Today's Workout) -->
+    <section class="neo-hero" aria-label="Tour Countdown and Today's Workout">
+      <div class="neo-hero-top">
+        <span class="spark-pill mono">${dLeft}D TO 420 MI</span>
+        <span class="hero-tag-ghost mono">${day.dayKey} · ${day.durationMin}M CAP</span>
       </div>
 
       <div>
-        <div class="row-between" style="font-size:12px;color:rgba(255,255,255,0.8);margin-bottom:6px;">
-          <span>12-Week Plan Progress</span>
-          <span class="mono">${stats.completedDays}/84 (${stats.completionPct}%)</span>
-        </div>
-        <div class="progress-track" style="background:rgba(255,255,255,0.16);">
-          <div class="progress-fill" style="width:${stats.completionPct}%;background:#34D399;"></div>
-        </div>
+        <h2 class="neo-hero-title">${esc(day.title)}</h2>
+        <p class="neo-hero-sub">${esc(day.category)} · ${stats.completedDays}/84 done · ${stats.totalMilesLogged} mi logged</p>
       </div>
 
-      <div class="hero-mini-stats">
-        <div>
-          <div class="hero-mini-val">${stats.totalMilesLogged} mi</div>
-          <div class="hero-mini-lbl">of ${stats.totalMilesPlanned} mi</div>
-        </div>
-        <div>
-          <div class="hero-mini-val">${stats.streak}d</div>
-          <div class="hero-mini-lbl">Active streak</div>
-        </div>
-        <div>
-          <div class="hero-mini-val">172→160</div>
-          <div class="hero-mini-lbl">Cut target lbs</div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 2. Today's Workout Summary Card -->
-    <section class="card overview-card" aria-label="Today's Workout Summary">
-      <div class="row-between">
-        <div class="section-label" style="margin:0;">Today’s Workout · ${day.dayKey} (${day.dayName})</div>
-        <span class="meta-chip mono">${day.durationMin} min cap</span>
-      </div>
-      <div class="overview-head">
-        <div class="overview-left">
-          ${buildRingSVG(workoutDone.pct, workoutRingColor)}
-          <div style="min-width:0;">
-            <div class="overview-title">${esc(day.title)}</div>
-            <div class="overview-sub">${esc(day.category)} · <span class="mono">${esc(workoutDone.label)}</span></div>
+      <div class="neo-hero-footer">
+        <div class="hero-track-wrap">
+          <div class="row-between mono" style="font-size:11.5px;color:rgba(255,255,255,0.88);font-weight:700;">
+            <span>${esc(workoutDone.label)}</span>
+            <span>${workoutDone.pct}%</span>
+          </div>
+          <div class="hero-track">
+            <div class="hero-track-fill" style="width:${workoutDone.pct}%"></div>
           </div>
         </div>
-        <button class="pill-cta ${day.type === 'cycling' ? 'solid-cobalt' : 'solid-emerald'}" id="home-open-workout-btn" data-action="go-exercise" type="button">
-          ${workoutDone.completed ? 'Review' : 'Start →'}
+        <button class="btn-ink yellow" id="home-open-workout-btn" data-action="go-exercise" type="button">
+          ${workoutDone.completed ? 'REVIEW' : 'START →'}
         </button>
       </div>
     </section>
 
-    <!-- 3. Today's Nutrition Summary Card -->
-    <section class="card overview-card" aria-label="Today's Nutrition Summary">
-      <div class="row-between">
-        <div class="section-label" style="margin:0;">Today’s Nutrition</div>
-        <span class="diet-type-badge ${diet.targets.dayType}">${esc(diet.targets.shortBadge)}</span>
+    <!-- 2. Flat Hairline Fuel Remaining Section (One Hero Number + Protein + Inline Composer) -->
+    <section class="flat-section" aria-label="Today's Fuel Remaining">
+      <div class="row-between" style="margin-bottom:4px;">
+        <span class="section-label" style="margin:0;">Fuel Remaining</span>
+        <button class="text-action-btn mono" data-action="go-diet" type="button" style="color:var(--cobalt);">
+          ${esc(diet.targets.shortBadge)} →
+        </button>
       </div>
-      <div class="overview-head">
-        <div class="overview-left">
-          ${buildRingSVG(diet.pct.kcal, kcalRingColor)}
-          <div style="min-width:0;">
-            <div class="overview-title mono" style="font-size:14.5px;white-space:nowrap;">${diet.eaten.kcal.toLocaleString()} / ${diet.targets.kcal.toLocaleString()} kcal</div>
-            <div class="overview-sub">
-              ${
-                diet.remaining.kcal >= 0
-                  ? `<strong class="mono" style="color:var(--cobalt);">${diet.remaining.kcal.toLocaleString()} kcal</strong> left · ${diet.mealsCount} meal${diet.mealsCount === 1 ? '' : 's'}`
-                  : `<strong class="mono" style="color:var(--macro-over);">${Math.abs(diet.remaining.kcal).toLocaleString()} kcal over</strong> · ${diet.mealsCount} meal${diet.mealsCount === 1 ? '' : 's'}`
-              }
-            </div>
-          </div>
+
+      <div class="editorial-kcal-row">
+        <div class="editorial-big ${diet.remaining.kcal < 0 ? 'over' : ''}">
+          ${Math.abs(diet.remaining.kcal).toLocaleString()}<span class="editorial-unit">${diet.remaining.kcal < 0 ? 'over' : 'kcal left'}</span>
         </div>
-        <button class="pill-cta cobalt" id="home-log-meal-btn" data-action="go-diet" type="button">
-          Diet →
-        </button>
+        <div class="mono small muted" style="font-weight:700;">${diet.eaten.kcal.toLocaleString()} / ${diet.targets.kcal.toLocaleString()}</div>
       </div>
 
-      <div class="macro-grid-3">
-        ${buildMacroMiniHTML('Protein', diet.eaten.protein, diet.targets.protein, diet.remaining.protein, diet.pct.protein, 'p')}
-        ${buildMacroMiniHTML('Carbs', diet.eaten.carbs, diet.targets.carbs, diet.remaining.carbs, diet.pct.carbs, 'c')}
-        ${buildMacroMiniHTML('Fat', diet.eaten.fat, diet.targets.fat, diet.remaining.fat, diet.pct.fat, 'f')}
+      <div class="ink-progress-track">
+        <div class="ink-progress-fill ${diet.overKcal ? 'over' : ''}" style="width:${diet.pct.kcal}%"></div>
       </div>
 
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-        <button class="capture-btn primary" style="height:40px;" data-action="snap-photo" type="button">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
-          <span>Snap Photo</span>
-        </button>
-        <button class="capture-btn emerald-soft" style="height:40px;" data-action="open-text-meal" type="button">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
-          <span>Type Meal</span>
-        </button>
+      <div class="macro-inline-strip mono" style="margin-bottom:14px;">
+        <span><span class="macro-dot p"></span>P ${Math.round(diet.eaten.protein)}/${diet.targets.protein}g</span>
+        <span class="muted"><span class="macro-dot c"></span>C ${Math.round(diet.eaten.carbs)}/${diet.targets.carbs}g</span>
+        <span class="muted"><span class="macro-dot f"></span>F ${Math.round(diet.eaten.fat)}/${diet.targets.fat}g</span>
       </div>
+
+      ${buildMealComposerHTML('Log a meal…')}
     </section>
 
-    <!-- 4. Today's PCL Knee Check-In Status -->
-    ${buildKneeCardHTML()}
+    <!-- 3. Compact 1-Tap PCL Knee Strip -->
+    <section class="flat-section">
+      ${buildKneeStripHTML()}
+    </section>
 
-    <!-- 5. 12-Week Mileage Mini Chart & Antigravity Coach Sync -->
-    <section class="card card-tight">
+    <!-- 4. Quiet Coach Sync & 12-Week Cut Footer -->
+    <section class="flat-section" style="padding-bottom:6px;">
       <div class="row-between">
-        <div class="section-label" style="margin:0;">12-Week Prep Mileage</div>
-        <span class="small muted mono">${stats.totalMilesLogged}/${stats.totalMilesPlanned} mi</span>
-      </div>
-      <div class="bar-chart" aria-label="12 week mileage chart">
-        ${stats.weeklyStats
-          .map((w) => {
-            const planH = Math.max(10, Math.round((w.plannedMiles / maxWeekMiles) * 68));
-            const actualPct =
-              w.plannedMiles > 0
-                ? Math.min(100, Math.round((w.loggedMiles / w.plannedMiles) * 100))
-                : 0;
-            return `
-              <div class="bar-col" title="W${w.week}: ${w.loggedMiles}/${w.plannedMiles} mi">
-                <div class="bar-stack" style="height:${planH}px;">
-                  <div class="bar-actual" style="height:${actualPct}%;"></div>
-                </div>
-                <span class="bar-lbl">${w.week}</span>
-              </div>
-            `;
-          })
-          .join('')}
-      </div>
-    </section>
-
-    <section class="card card-tight">
-      <div class="row-between" style="margin-bottom:6px;">
         <div>
-          <div class="section-label" style="margin-bottom:2px;">Antigravity Coach Sync</div>
-          <div class="small muted">
-            Training + PCL + Diet (${adherence7d.daysLogged}d logged${adherence7d.avgProteinG != null ? ` · avg ${adherence7d.avgProteinG}g P` : ''})
-          </div>
+          <div class="section-label" style="margin:0;">Antigravity Coach</div>
+          <div class="small muted mono" style="font-size:11.5px;white-space:nowrap;">172→160 lbs · ${stats.streak}d streak</div>
         </div>
-        <button class="pill-cta emerald" data-action="open-coach-modal" type="button">Sync / Patch</button>
+        <div style="display:flex;gap:6px;flex-shrink:0;">
+          <button class="secondary-btn" style="height:36px;padding:0 12px;font-size:12px;white-space:nowrap;" data-action="copy-snapshot" type="button">Snapshot</button>
+          <button class="btn-ink white" style="height:36px;padding:0 12px;font-size:12px;white-space:nowrap;" data-action="open-coach-modal" type="button">Patch</button>
+        </div>
       </div>
-      <button class="secondary-btn" style="width:100%;height:40px;" data-action="copy-snapshot" type="button">
-        1-Tap Copy Coach Snapshot
-      </button>
     </section>
   `;
 }
 
-function buildMacroMiniHTML(label, eaten, target, rem, pct, cls) {
-  const isOver = rem < 0;
-  return `
-    <div class="macro-mini-box">
-      <div class="macro-mini-top">
-        <span>${label}</span>
-        <span class="mono">${Math.round(target)}g</span>
-      </div>
-      <div class="macro-mini-nums">${Math.round(eaten)}g</div>
-      <div class="mini-bar-track">
-        <div class="mini-bar-fill ${isOver ? 'over' : cls}" style="width:${pct}%"></div>
-      </div>
-      <div class="macro-mini-rem mono">${isOver ? `${Math.abs(Math.round(rem))}g over` : `${Math.round(rem)}g left`}</div>
-    </div>
-  `;
-}
-
-// ---------- Guided Cycling Interval Player Renderer ----------
+// ---------- Guided Cycling Interval Player ----------
 function buildIntervalPlayerHTML(dayObj, ts) {
   const cur = ts.currentBlock;
   if (!cur) return '';
@@ -506,8 +432,8 @@ function buildIntervalPlayerHTML(dayObj, ts) {
         </div>
       </div>
 
-      <div class="progress-track">
-        <div class="progress-fill ride" style="width:${ts.blockPct.toFixed(1)}%"></div>
+      <div class="ink-progress-track" style="margin:0;">
+        <div class="ink-progress-fill" style="width:${ts.blockPct.toFixed(1)}%"></div>
       </div>
 
       <div class="interval-cue-box">
@@ -516,18 +442,18 @@ function buildIntervalPlayerHTML(dayObj, ts) {
 
       <div class="interval-controls">
         <button class="ctrl-square" data-interval-action="prev" type="button" aria-label="Previous Interval">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"></polygon><line x1="5" y1="19" x2="5" y2="5"></line></svg>
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"></polygon><line x1="5" y1="19" x2="5" y2="5"></line></svg>
         </button>
-        <button class="primary-btn ride-btn" data-interval-action="play-pause" type="button">
+        <button class="primary-btn cobalt-btn" data-interval-action="play-pause" type="button">
           ${ts.finished ? 'Restart Ride Timer' : ts.running ? 'Pause Interval' : 'Start Interval'}
         </button>
         <button class="ctrl-square" data-interval-action="next" type="button" aria-label="Next Interval">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19"></line></svg>
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19"></line></svg>
         </button>
       </div>
 
       <div class="interval-next-hint">
-        <span>Block ${ts.blockIndex + 1} of ${ts.intervals.length} · ${ts.overallPct.toFixed(0)}%</span>
+        <span>Block ${ts.blockIndex + 1}/${ts.intervals.length} · ${ts.overallPct.toFixed(0)}%</span>
         <span>${ts.nextBlock ? `Next: ${esc(ts.nextBlock.label)} (${Math.round(ts.nextBlock.durationSec / 60)}m)` : 'Final Block'}</span>
       </div>
 
@@ -563,12 +489,12 @@ function renderIntervalPlayerInPlace(ts) {
         <div class="row-between" style="margin-bottom:10px;">
           <div>
             <div class="section-label" style="margin-bottom:2px;">Guided Cycling Timer</div>
-            <div class="small muted">${day.intervals.length} structured blocks · Web Audio transition cues</div>
+            <div class="small muted">${day.intervals.length} blocks · Web Audio transition cues</div>
           </div>
           <span class="meta-chip mono">${day.durationMin}m</span>
         </div>
-        <button class="primary-btn ride-btn" id="open-interval-timer-btn" data-interval-action="open" type="button">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+        <button class="primary-btn cobalt-btn" id="open-interval-timer-btn" data-interval-action="open" type="button">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
           <span>Launch Guided Interval Timer</span>
         </button>
         <div class="interval-timeline" style="margin-top:10px;">
@@ -594,16 +520,18 @@ function renderIntervalPlayerInPlace(ts) {
   mount.innerHTML = buildIntervalPlayerHTML(day, ts);
 }
 
-// ---------- TAB 2: EXERCISE (Workout Check-Off + 12-Week Plan Switcher) ----------
+// ---------- TAB 2: EXERCISE (Quiet Checklist + 12-Week Plan) ----------
 function renderExerciseTab() {
+  const isPlan = ui.exerciseView === 'plan';
   const switcherHTML = `
     <div class="segmented-tabs" role="tablist" aria-label="Exercise View">
-      <button class="segmented-tab ${ui.exerciseView === 'today' ? 'active' : ''}" data-ex-view="today" type="button">Workout</button>
-      <button class="segmented-tab ${ui.exerciseView === 'plan' ? 'active' : ''}" data-ex-view="plan" type="button">12-Week Plan</button>
+      <div class="segmented-slider" style="transform:translateX(${isPlan ? '100%' : '0%'})"></div>
+      <button class="segmented-tab ${!isPlan ? 'active' : ''}" data-ex-view="today" type="button">Workout</button>
+      <button class="segmented-tab ${isPlan ? 'active' : ''}" data-ex-view="plan" type="button">12-Week Plan</button>
     </div>
   `;
 
-  if (ui.exerciseView === 'plan') {
+  if (isPlan) {
     renderExercisePlanView(switcherHTML);
     return;
   }
@@ -619,40 +547,6 @@ function renderExerciseTab() {
   if (day.type === 'cycling') {
     intervalTimer.load(day);
   }
-
-  const heroHTML = `
-    <section class="card workout-hero" aria-label="Workout Summary">
-      <div class="workout-meta-row">
-        <span class="category-tag ${day.type}">${esc(day.category)}</span>
-        <div class="cap-chips">
-          <span class="meta-chip mono">${day.durationMin} min cap</span>
-          ${
-            day.type === 'cycling'
-              ? `<span class="meta-chip mono">${day.targetMiles} mi</span>`
-              : `<span class="meta-chip mono">${day.exercises.length} lifts</span>`
-          }
-        </div>
-      </div>
-
-      <div>
-        <h2 class="workout-title">${esc(day.title)}</h2>
-        <p class="workout-sub">${esc(day.subtitle)}</p>
-      </div>
-
-      <div class="pcl-cue-bar">
-        <span><strong>PCL Note:</strong> ${esc(day.pclCue)}</span>
-      </div>
-
-      ${day.coachNote ? `<div class="coach-note-banner">${esc(day.coachNote)}</div>` : ''}
-
-      <div class="workout-progress-wrap">
-        <div class="progress-track">
-          <div class="progress-fill ${day.type === 'cycling' ? 'ride' : ''}" style="width:${completion.pct}%"></div>
-        </div>
-        <span class="progress-caption mono">${esc(completion.label)}</span>
-      </div>
-    </section>
-  `;
 
   let bodyHTML = '';
   if (day.type === 'strength') {
@@ -676,23 +570,16 @@ function renderExerciseTab() {
                   <span>${
                     mem
                       ? `Last (${mem.dayKey}): <strong class="mono">${esc(mem.summary)}</strong>`
-                      : 'First session — weights remembered automatically in lbs'
+                      : 'First session — weights remembered automatically'
                   }</span>
                 </div>
 
                 <div class="sets-table">
-                  <div class="sets-header">
-                    <span>Set</span>
-                    <span>Weight</span>
-                    <span></span>
-                    <span>Reps</span>
-                    <span>Done</span>
-                  </div>
                   ${rows
                     .map(
                       (r) => `
                     <div class="set-row ${r.done ? 'done' : ''}">
-                      <span class="set-num mono">${r.setIndex + 1}</span>
+                      <span class="set-num mono">${String(r.setIndex + 1).padStart(2, '0')}</span>
                       <div class="set-input-wrap">
                         <input
                           class="set-input"
@@ -783,12 +670,12 @@ function renderExerciseTab() {
             <input id="ride-miles-input" class="field-input mono" type="number" inputmode="decimal" step="0.1" min="0" value="${esc(milesVal)}" />
           </div>
           <div>
-            <label class="field-label" for="ride-rpe-input">Avg Effort (RPE 1–10)</label>
+            <label class="field-label" for="ride-rpe-input">Avg Effort (RPE)</label>
             <input id="ride-rpe-input" class="field-input mono" type="number" inputmode="numeric" min="1" max="10" value="${esc(rpeVal)}" />
           </div>
         </div>
         <button id="complete-ride-btn" class="primary-btn ${log.completed ? 'done-btn' : ''}" data-action="toggle-ride-complete" type="button">
-          ${log.completed ? `✓ Ride Completed (${milesVal} mi) · Tap to Undo` : `Complete Ride (${milesVal} mi)`}
+          ${log.completed ? `✓ Ride Completed (${milesVal} mi) · Undo` : `Complete Ride (${milesVal} mi)`}
         </button>
       </section>
     `;
@@ -800,24 +687,41 @@ function renderExerciseTab() {
     <div class="day-nav-bar">
       <div class="day-nav-controls">
         <button class="day-step-btn" data-action="prev-day" type="button" ${idx <= 0 ? 'disabled' : ''} aria-label="Previous Day">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
         </button>
-        <div class="day-selector-label">
-          W${day.week} · Day ${day.dayOfWeek} <span>(${day.dayName})</span>
+        <div class="day-selector-label mono">
+          W${day.week} · D${day.dayOfWeek} <span>(${day.dayName})</span>
         </div>
         <button class="day-step-btn" data-action="next-day" type="button" ${idx >= 83 ? 'disabled' : ''} aria-label="Next Day">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
         </button>
       </div>
       ${
         dayKey !== suggestedKey
-          ? `<button class="today-jump-btn" data-action="jump-today" type="button">Today (${suggestedKey})</button>`
-          : `<span class="meta-chip">${day.week === 12 ? 'Taper' : day.week === 4 || day.week === 8 ? 'Deload' : 'On Track'}</span>`
+          ? `<button class="today-jump-btn mono" data-action="jump-today" type="button">TODAY</button>`
+          : `<span class="meta-chip mono">${day.durationMin}m cap</span>`
       }
     </div>
 
-    ${buildKneeCardHTML()}
-    ${heroHTML}
+    <!-- Compact 1-Tap Knee Strip -->
+    <div class="flat-section no-top" style="padding-bottom:12px;">
+      ${buildKneeStripHTML()}
+    </div>
+
+    <!-- Clean Hairline Workout Title Block -->
+    <section class="workout-header-block">
+      <div class="row-between">
+        <span class="category-tag ${day.type}">${esc(day.category)}</span>
+        <span class="mono small" style="font-weight:800;">${esc(completion.label)}</span>
+      </div>
+      <h2 class="workout-title">${esc(day.title)}</h2>
+      <div class="pcl-cue-line"><strong>PCL:</strong> ${esc(day.pclCue)}</div>
+      ${day.coachNote ? `<div class="coach-note-banner">${esc(day.coachNote)}</div>` : ''}
+      <div class="ink-progress-track" style="margin:4px 0 0;height:7px;">
+        <div class="ink-progress-fill ${day.type === 'strength' ? 'emerald' : ''}" style="width:${completion.pct}%"></div>
+      </div>
+    </section>
+
     ${bodyHTML}
   `;
 
@@ -831,47 +735,60 @@ function renderExercisePlanView(switcherHTML) {
   const weekObj = plan.weeks[ui.planSelectedWeek - 1] || plan.weeks[0];
   const stats = store.getProgressStats();
   const wStat = stats.weeklyStats[weekObj.week - 1];
+  const maxWeekMiles = Math.max(...stats.weeklyStats.map((w) => Math.max(w.plannedMiles, w.loggedMiles)), 1);
 
   mainEl.innerHTML = `
     ${switcherHTML}
 
-    <section class="card card-tight">
+    <div class="flat-section no-top" style="padding-bottom:14px;">
       <div class="row-between" style="margin-bottom:8px;">
-        <div>
-          <div class="section-label" style="margin-bottom:2px;">12-Week Roadmap</div>
-          <div style="font-size:15px;font-weight:700;">PCL-Safe PPL + 420-Mi Tour</div>
-        </div>
-        <span class="meta-chip mono">${plan.meta.totalPlannedMiles} mi prep</span>
+        <div class="section-label" style="margin:0;">12-Week Mileage (${stats.totalMilesLogged}/${plan.meta.totalPlannedMiles} mi)</div>
+        <span class="mono small" style="font-weight:800;">${stats.completedDays}/84</span>
       </div>
-      <div class="week-chips-scroll" role="tablist" aria-label="Select training week">
-        ${plan.weeks
+      <div class="bar-chart" aria-label="12 week mileage chart">
+        ${stats.weeklyStats
           .map((w) => {
-            const ws = stats.weeklyStats[w.week - 1];
-            const isComplete = ws.completedDays === 7;
-            const active = w.week === ui.planSelectedWeek;
+            const planH = Math.max(10, Math.round((w.plannedMiles / maxWeekMiles) * 58));
+            const actualPct = w.plannedMiles > 0 ? Math.min(100, Math.round((w.loggedMiles / w.plannedMiles) * 100)) : 0;
             return `
-              <button class="week-chip ${active ? 'active' : ''}" data-select-week="${w.week}" type="button">
-                ${isComplete ? '<span class="dot-done"></span>' : ''}
-                <span>W${w.week}</span>
-              </button>
+              <div class="bar-col" title="W${w.week}: ${w.loggedMiles}/${w.plannedMiles} mi">
+                <div class="bar-stack" style="height:${planH}px;">
+                  <div class="bar-actual" style="height:${actualPct}%;"></div>
+                </div>
+                <span class="bar-lbl">${w.week}</span>
+              </div>
             `;
           })
           .join('')}
       </div>
-    </section>
+    </div>
 
-    <section class="card card-tight">
-      <div class="row-between">
-        <div>
-          <div class="section-label" style="margin-bottom:2px;">Phase ${weekObj.phaseId} · ${esc(weekObj.phaseName)}</div>
-          <div style="font-size:16px;font-weight:700;">Week ${weekObj.week}: ${esc(weekObj.focus)}</div>
-        </div>
-        <div style="text-align:right;flex-shrink:0;">
-          <div class="mono" style="font-size:13.5px;font-weight:700;color:var(--cobalt);white-space:nowrap;">${wStat.loggedMiles}/${weekObj.plannedMiles} mi</div>
-          <div class="small muted">${wStat.completedDays}/7 done</div>
-        </div>
+    <div class="week-chips-scroll" role="tablist" aria-label="Select training week">
+      ${plan.weeks
+        .map((w) => {
+          const ws = stats.weeklyStats[w.week - 1];
+          const isComplete = ws.completedDays === 7;
+          const active = w.week === ui.planSelectedWeek;
+          return `
+            <button class="week-chip mono ${active ? 'active' : ''}" data-select-week="${w.week}" type="button">
+              ${isComplete ? '<span class="dot-done"></span>' : ''}
+              <span>W${w.week}</span>
+            </button>
+          `;
+        })
+        .join('')}
+    </div>
+
+    <div class="row-between" style="padding:2px 2px;">
+      <div>
+        <div class="section-label" style="margin:0;">Phase ${weekObj.phaseId} · ${esc(weekObj.phaseName)}</div>
+        <div style="font-size:16px;font-weight:800;">Week ${weekObj.week}: ${esc(weekObj.focus)}</div>
       </div>
-    </section>
+      <div style="text-align:right;flex-shrink:0;">
+        <div class="mono" style="font-size:13px;font-weight:800;color:var(--cobalt);white-space:nowrap;">${wStat.loggedMiles}/${weekObj.plannedMiles} mi</div>
+        <div class="small muted">${wStat.completedDays}/7 done</div>
+      </div>
+    </div>
 
     <div class="plan-day-list">
       ${weekObj.days
@@ -892,7 +809,7 @@ function renderExercisePlanView(switcherHTML) {
               </div>
               <div class="plan-day-right">
                 <div class="plan-day-metric">${d.type === 'cycling' ? `${d.targetMiles} mi` : `${d.exercises.length} lifts`}</div>
-                <div class="plan-day-dur mono">${d.durationMin} min</div>
+                <div class="plan-day-dur mono">${d.durationMin}m</div>
               </div>
             </button>
           `;
@@ -902,7 +819,7 @@ function renderExercisePlanView(switcherHTML) {
   `;
 }
 
-// ---------- TAB 3: DIET (Photo OR Text -> Gemini) ----------
+// ---------- TAB 3: DIET (Editorial Fuel Remaining + Unified Inline Composer) ----------
 function renderDietTab() {
   const date = store.state.selectedDietDate || todayISO();
   const isToday = date === todayISO();
@@ -915,18 +832,18 @@ function renderDietTab() {
     <div class="day-nav-bar">
       <div class="day-nav-controls">
         <button class="day-step-btn" data-action="prev-diet-day" type="button" aria-label="Previous Nutrition Day">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
         </button>
         <div class="day-selector-label">
-          ${isToday ? 'Today' : formatDateShort(date)} <span>(${date.slice(5)})</span>
+          ${isToday ? 'Today' : formatDateShort(date)} <span class="mono">(${date.slice(5)})</span>
         </div>
         <button class="day-step-btn" data-action="next-diet-day" type="button" aria-label="Next Nutrition Day">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
         </button>
       </div>
       ${
         !isToday
-          ? `<button class="today-jump-btn" data-action="jump-diet-today" type="button">Today</button>`
+          ? `<button class="today-jump-btn mono" data-action="jump-diet-today" type="button">TODAY</button>`
           : `<span class="diet-type-badge ${targets.dayType}">${esc(targets.shortBadge)}</span>`
       }
     </div>
@@ -935,193 +852,128 @@ function renderDietTab() {
       targets.isWeek12Taper
         ? `
       <div class="taper-banner">
-        <strong>Week 12 Taper Reminder:</strong> Switch to <strong>~${effTargets.taperKcal.toLocaleString()} kcal maintenance</strong> to top off muscle glycogen before Day 1 of your 7×60 mi bike tour!
+        <strong>Week 12 Taper:</strong> Switch to <strong>~${effTargets.taperKcal.toLocaleString()} kcal maintenance</strong> to top off glycogen before Day 1 of your 7×60 mi tour!
       </div>
     `
         : ''
     }
 
-    <!-- Eaten vs Remaining Hero Card -->
-    <section class="card" aria-label="Daily Calories and Macros Summary">
+    <!-- Editorial Remaining Hero (Zero Clutter) -->
+    <section class="flat-section no-top" aria-label="Daily Calories and Macros">
       <div class="row-between" style="margin-bottom:4px;">
-        <div class="section-label" style="margin:0;">12-Week Cut · 172 → 160 lbs</div>
-        <button class="text-action-btn" data-action="open-settings-modal" type="button">Edit Targets</button>
+        <span class="section-label" style="margin:0;">Remaining Today · Cut 172→160</span>
+        <button class="text-action-btn" data-action="open-settings-modal" type="button">Targets</button>
       </div>
 
-      <div class="kcal-dual-row">
-        <div class="kcal-stat-block">
-          <div class="kcal-big emerald">${eaten.kcal.toLocaleString()}</div>
-          <div class="kcal-sub">Eaten of ${targets.kcal.toLocaleString()} kcal</div>
+      <div class="editorial-kcal-row">
+        <div class="editorial-big ${remaining.kcal < 0 ? 'over' : ''}">
+          ${Math.abs(remaining.kcal).toLocaleString()}<span class="editorial-unit">${remaining.kcal < 0 ? 'kcal over' : 'kcal left'}</span>
         </div>
-        <div class="kcal-divider"></div>
-        <div class="kcal-stat-block right">
-          <div class="kcal-big ${remaining.kcal < 0 ? 'over' : 'cobalt'}">${Math.abs(remaining.kcal).toLocaleString()}</div>
-          <div class="kcal-sub">${remaining.kcal < 0 ? 'kcal over target' : 'kcal remaining'}</div>
-        </div>
+        <div class="mono small muted" style="font-weight:700;">${eaten.kcal.toLocaleString()} / ${targets.kcal.toLocaleString()}</div>
       </div>
 
-      <div class="progress-track" style="margin-bottom:12px;">
-        <div class="progress-fill ${summary.overKcal ? 'over' : 'ride'}" style="width:${pct.kcal}%"></div>
+      <div class="ink-progress-track">
+        <div class="ink-progress-fill ${summary.overKcal ? 'over' : ''}" style="width:${pct.kcal}%"></div>
       </div>
 
-      <div class="macro-grid-3">
-        ${buildMacroMiniHTML('Protein', eaten.protein, targets.protein, remaining.protein, pct.protein, 'p')}
-        ${buildMacroMiniHTML('Carbs', eaten.carbs, targets.carbs, remaining.carbs, pct.carbs, 'c')}
-        ${buildMacroMiniHTML('Fat', eaten.fat, targets.fat, remaining.fat, pct.fat, 'f')}
-      </div>
-
-      <div class="small muted" style="margin-top:10px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-        <span>${esc(targets.dayTypeLabel)}</span>
-        <span class="mono">W12 Taper: ~${effTargets.taperKcal} kcal</span>
+      <div class="macro-inline-strip mono">
+        <span><span class="macro-dot p"></span>P ${Math.round(remaining.protein) >= 0 ? `${Math.round(remaining.protein)}g left` : `${Math.abs(Math.round(remaining.protein))}g over`}</span>
+        <span class="muted"><span class="macro-dot c"></span>C ${Math.round(eaten.carbs)}/${targets.carbs}g</span>
+        <span class="muted"><span class="macro-dot f"></span>F ${Math.round(eaten.fat)}/${targets.fat}g</span>
       </div>
     </section>
 
-    <!-- Simple Log Bar: Snap Photo | Gallery | Type Meal -->
-    <div class="diet-action-bar">
-      <button class="capture-btn primary" id="diet-snap-photo-btn" data-action="snap-photo" type="button">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
-        <span>Snap Photo</span>
-      </button>
-      <button class="capture-btn secondary" id="diet-gallery-btn" data-action="pick-gallery" type="button">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>
-        <span>Gallery</span>
-      </button>
-      <button class="capture-btn emerald-soft" id="diet-type-meal-btn" data-action="open-text-meal" type="button">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
-        <span>Type Meal</span>
-      </button>
-    </div>
+    <!-- Unified Single Photo + Text Composer Bar -->
+    ${buildMealComposerHTML('Log a meal…')}
 
     ${
       !store.state.apiKeys.geminiApiKey
         ? `
-      <div class="card card-tight" style="background:var(--cobalt-soft);border-color:var(--cobalt-border);">
-        <div class="row-between">
-          <div class="small" style="color:var(--ink-1);">
-            <strong>Quick Setup:</strong> Paste your Gemini API key in Settings to analyze meal photos or typed descriptions automatically.
-          </div>
-          <button class="pill-cta solid-cobalt" data-action="open-settings-modal" type="button">Setup</button>
-        </div>
+      <div class="card-flat" style="background:var(--yellow-soft);display:flex;align-items:center;justify-content:space-between;gap:10px;">
+        <div class="small" style="font-weight:600;">Add your Gemini API key in Settings to analyze photos &amp; text.</div>
+        <button class="btn-ink" style="height:34px;padding:0 12px;font-size:12px;" data-action="open-settings-modal" type="button">Setup</button>
       </div>
     `
         : ''
     }
 
-    <!-- Chronological Meal Log -->
-    <div class="row-between" style="margin-top:2px;">
-      <div class="section-label" style="margin:0;">Meals Logged (${meals.length})</div>
-      <span class="small muted">Gemini AI · IndexedDB</span>
-    </div>
-
-    ${
-      meals.length === 0
-        ? `
-      <section class="card" style="text-align:center;padding:24px 16px;">
-        <div style="font-size:15px;font-weight:700;margin-bottom:4px;">No meals logged for ${isToday ? 'today' : formatDateShort(date)}</div>
-        <p class="small muted" style="margin:0 0 14px;">
-          Upload a meal photo or type a quick message describing what you ate.
-        </p>
-        <div style="display:flex;gap:8px;justify-content:center;">
-          <button class="secondary-btn" data-action="pick-gallery" type="button">Upload Photo</button>
-          <button class="secondary-btn" data-action="open-text-meal" type="button">Type Meal</button>
-        </div>
-      </section>
-    `
-        : `
-      <div class="meal-list">
-        ${meals
-          .map((m) => {
-            const photo = store.getPhoto(m.photoId);
-            return `
-              <article class="meal-card" data-meal-id="${esc(m.id)}">
-                <div class="meal-top">
-                  ${
-                    photo?.thumbDataUrl
-                      ? `<img class="meal-thumb" src="${photo.thumbDataUrl}" alt="${esc(m.mealName)}" data-view-photo="${esc(m.photoId)}" data-photo-title="${esc(m.mealName)}" />`
-                      : `<div class="meal-thumb-placeholder" aria-hidden="true">
-                           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
-                         </div>`
-                  }
-                  <div class="meal-info">
-                    <div class="meal-title-row">
-                      <span class="meal-title">${esc(m.mealName)}</span>
-                      <span class="meal-time mono">${esc(formatTime12h(m.time))}</span>
-                    </div>
-                    <div class="meal-macros-line">
-                      <span class="m-pill kcal">${m.totals.kcal} kcal</span>
-                      <span class="m-pill p">${m.totals.protein}g P</span>
-                      <span class="m-pill c">${m.totals.carbs}g C</span>
-                      <span class="m-pill f">${m.totals.fat}g F</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div class="meal-items-list">
-                  ${(m.items || [])
-                    .map(
-                      (it) => `
-                    <div class="meal-item-line">
-                      <div class="meal-item-name">
-                        <span>${esc(it.name)}${it.portion ? ` <span class="muted" style="font-weight:500;">(${esc(it.portion)})</span>` : ''}</span>
-                      </div>
-                      <div class="meal-item-right">${it.kcal} kcal · ${it.protein}P</div>
-                    </div>
-                  `
-                    )
-                    .join('')}
-                </div>
-
-                <div class="meal-footer-actions">
-                  <span class="small muted">${m.source === 'photo' ? 'Photo → Gemini' : m.source === 'manual' ? 'Manual Entry' : 'Text → Gemini'} · ${(m.items || []).length} item${(m.items || []).length === 1 ? '' : 's'}</span>
-                  <div style="display:flex;gap:4px;">
-                    <button class="text-action-btn" data-edit-meal="${esc(m.id)}" type="button">Edit</button>
-                    <button class="text-action-btn danger" data-delete-meal="${esc(m.id)}" type="button">Delete</button>
-                  </div>
-                </div>
-              </article>
-            `;
-          })
-          .join('')}
+    <!-- Chronological Hairline Meal Log -->
+    <div>
+      <div class="row-between" style="margin-bottom:4px;">
+        <span class="section-label" style="margin:0;">Logged Meals (${meals.length})</span>
+        <button class="text-action-btn mono" id="diet-manual-btn" data-action="open-blank-manual-meal" type="button">+ Manual</button>
       </div>
-    `
-    }
+
+      ${
+        meals.length === 0
+          ? `
+        <div class="flat-section" style="text-align:center;padding:24px 8px;">
+          <div style="font-size:14.5px;font-weight:800;margin-bottom:4px;">Nothing logged yet</div>
+          <div class="small muted">Snap a photo or type what you ate in the bar above.</div>
+        </div>
+      `
+          : `
+        <div class="meal-list-flat">
+          ${meals
+            .map((m) => {
+              const photo = store.getPhoto(m.photoId);
+              return `
+                <article class="meal-row-item" data-meal-id="${esc(m.id)}">
+                  <div class="meal-top">
+                    ${
+                      photo?.thumbDataUrl
+                        ? `<img class="meal-thumb" src="${photo.thumbDataUrl}" alt="${esc(m.mealName)}" data-view-photo="${esc(m.photoId)}" data-photo-title="${esc(m.mealName)}" />`
+                        : `<div class="meal-thumb-placeholder" aria-hidden="true">
+                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 12H20.5C20.5 16.56 16.7 20.25 12 20.25C7.3 20.25 3.5 16.56 3.5 12Z"></path></svg>
+                           </div>`
+                    }
+                    <div class="meal-info">
+                      <div class="meal-title">${esc(m.mealName)}</div>
+                      <div class="meal-sub-meta mono">
+                        ${esc(formatTime12h(m.time))} · <strong style="color:var(--ink);">${m.totals.protein}P</strong> · ${m.totals.carbs}C · ${m.totals.fat}F
+                      </div>
+                    </div>
+                    <div class="meal-kcal-right">
+                      ${m.totals.kcal}
+                      <div style="font-size:10px;color:var(--ink-3);font-weight:700;">KCAL</div>
+                    </div>
+                  </div>
+
+                  <div class="meal-items-compact">
+                    ${(m.items || [])
+                      .map(
+                        (it) => `
+                      <div class="meal-item-line">
+                        <span>${esc(it.name)}${it.portion ? ` <span class="muted">(${esc(it.portion)})</span>` : ''}</span>
+                        <span class="mono muted" style="font-size:11.5px;white-space:nowrap;">${it.kcal} · ${it.protein}P</span>
+                      </div>
+                    `
+                      )
+                      .join('')}
+                  </div>
+
+                  <div class="meal-footer-actions">
+                    <span>${m.source === 'photo' ? 'Photo → Gemini' : m.source === 'manual' ? 'Manual' : 'Text → Gemini'}</span>
+                    <div style="display:flex;gap:4px;">
+                      <button class="text-action-btn" data-edit-meal="${esc(m.id)}" type="button">Edit</button>
+                      <button class="text-action-btn danger" data-delete-meal="${esc(m.id)}" type="button">Delete</button>
+                    </div>
+                  </div>
+                </article>
+              `;
+            })
+            .join('')}
+        </div>
+      `
+      }
+    </div>
   `;
 }
 
-// ---------- MODALS: Type Meal, AI Loading, Editable Review, Coach Sync, Settings ----------
+// ---------- MODALS: AI Loading, Editable Review, Coach Sync, Settings, Photo Lightbox ----------
 function renderModal() {
   if (!ui.modal) {
     modalRoot.innerHTML = '';
-    return;
-  }
-
-  if (ui.modal === 'text_meal') {
-    modalRoot.innerHTML = `
-      <div class="modal-backdrop">
-        <div class="modal-sheet">
-          <div class="modal-header">
-            <h2 class="modal-title">Describe What You Ate</h2>
-            <button class="text-action-btn" data-modal-action="close" type="button">Cancel</button>
-          </div>
-          <div class="modal-body">
-            <p class="small muted" style="margin:0;">
-              Type your meal naturally (portions, brand, or rough amounts). Gemini will break it into itemized calories &amp; macros you can tweak before saving.
-            </p>
-            <textarea
-              id="text-meal-input"
-              class="meal-text-textarea"
-              placeholder="e.g. 6 oz grilled chicken breast, 1 cup cooked jasmine rice, steamed broccoli with 1 tsp olive oil"
-            >${esc(ui.textMealDraft)}</textarea>
-            <button class="primary-btn cobalt-btn" id="analyze-text-meal-btn" data-action="analyze-text-meal" type="button">
-              Analyze with Gemini
-            </button>
-            <button class="secondary-btn" id="manual-blank-meal-btn" data-action="open-blank-manual-meal" type="button" style="width:100%;">
-              Or Enter Macros Manually
-            </button>
-          </div>
-        </div>
-      </div>
-    `;
     return;
   }
 
@@ -1137,14 +989,14 @@ function renderModal() {
             ${ui.aiPreviewUrl ? `<img class="review-photo-banner" src="${ui.aiPreviewUrl}" alt="Meal preview" />` : ''}
             ${
               ui.aiSourceText && !ui.aiPreviewUrl
-                ? `<div class="card card-tight" style="font-size:13.5px;color:var(--ink-2);">“${esc(ui.aiSourceText)}”</div>`
+                ? `<div class="card-flat" style="font-size:13.5px;color:var(--ink-2);">“${esc(ui.aiSourceText)}”</div>`
                 : ''
             }
             ${
               ui.aiError
                 ? `
               <div class="preview-box error">
-                <div style="font-weight:700;">Could not analyze meal</div>
+                <div style="font-weight:800;">Could not analyze meal</div>
                 <div class="small">${esc(ui.aiError)}</div>
                 <div style="display:flex;gap:8px;margin-top:6px;">
                   <button class="secondary-btn" data-action="open-settings-modal" type="button">API Key</button>
@@ -1155,8 +1007,8 @@ function renderModal() {
                 : `
               <div class="loading-box">
                 <div class="spinner"></div>
-                <div style="font-weight:700;font-size:14.5px;">${esc(ui.aiStatusText)}</div>
-                <div class="small muted">Sending directly from your device to Gemini API…</div>
+                <div style="font-weight:800;font-size:14.5px;">${esc(ui.aiStatusText)}</div>
+                <div class="small muted">Direct HTTPS call from your device to Gemini…</div>
               </div>
             `
             }
@@ -1185,10 +1037,10 @@ function renderModal() {
   if (ui.modal === 'photo_viewer') {
     modalRoot.innerHTML = `
       <div class="modal-backdrop" data-modal-action="close">
-        <div class="modal-sheet" style="background:#0F172A;color:#FFFFFF;" onclick="event.stopPropagation()">
-          <div class="modal-header" style="background:#0F172A;border-color:rgba(255,255,255,0.12);color:#FFFFFF;">
+        <div class="modal-sheet" style="background:#111111;color:#FFFFFF;" onclick="event.stopPropagation()">
+          <div class="modal-header" style="background:#111111;border-color:rgba(255,255,255,0.16);color:#FFFFFF;">
             <h2 class="modal-title">${esc(ui.viewerPhotoTitle)}</h2>
-            <button class="text-action-btn" style="color:#FFFFFF;" data-modal-action="close" type="button">Close</button>
+            <button class="text-action-btn" style="color:#FFE600;" data-modal-action="close" type="button">Close</button>
           </div>
           <div class="modal-body" style="padding:12px;">
             <img src="${ui.viewerPhotoUrl}" alt="${esc(ui.viewerPhotoTitle)}" style="width:100%;border-radius:12px;object-fit:contain;max-height:70dvh;" />
@@ -1208,7 +1060,7 @@ function renderMealReviewModal() {
     <div class="modal-backdrop">
       <div class="modal-sheet">
         <div class="modal-header">
-          <h2 class="modal-title">${draft.id ? 'Edit Meal' : 'Review & Save Meal'}</h2>
+          <h2 class="modal-title">${draft.id ? 'Edit Meal' : 'Review & Save'}</h2>
           <button class="text-action-btn" data-modal-action="close" type="button">Cancel</button>
         </div>
 
@@ -1217,9 +1069,9 @@ function renderMealReviewModal() {
 
           <div class="review-totals-strip" id="review-totals-strip">
             <div><div class="review-tot-val">${totals.kcal}</div><div class="review-tot-lbl">kcal</div></div>
-            <div><div class="review-tot-val" style="color:#6EE7B7;">${totals.protein}g</div><div class="review-tot-lbl">Protein</div></div>
-            <div><div class="review-tot-val" style="color:#93C5FD;">${totals.carbs}g</div><div class="review-tot-lbl">Carbs</div></div>
-            <div><div class="review-tot-val" style="color:#FCD34D;">${totals.fat}g</div><div class="review-tot-lbl">Fat</div></div>
+            <div><div class="review-tot-val" style="color:#FF8FA3;">${totals.protein}g</div><div class="review-tot-lbl">Protein</div></div>
+            <div><div class="review-tot-val" style="color:#93B4FF;">${totals.carbs}g</div><div class="review-tot-lbl">Carbs</div></div>
+            <div><div class="review-tot-val" style="color:#FFE600;">${totals.fat}g</div><div class="review-tot-lbl">Fat</div></div>
           </div>
 
           <div class="settings-grid">
@@ -1235,38 +1087,20 @@ function renderMealReviewModal() {
 
           ${
             draft.items.length === 0
-              ? `<div class="card card-tight" style="text-align:center;">
-                   <div class="small muted">No items yet — tap "+ Add Item" below.</div>
-                 </div>`
+              ? `<div class="card-flat" style="text-align:center;"><div class="small muted">No items yet — tap "+ Add Item".</div></div>`
               : draft.items
                   .map(
                     (it) => `
                 <div class="review-item-card" data-review-item="${esc(it.id)}">
                   <div class="row-between">
                     <div style="display:flex;align-items:center;gap:6px;flex:1;min-width:0;">
-                      <input
-                        class="field-input"
-                        style="height:34px;font-size:13.5px;font-weight:700;"
-                        type="text"
-                        value="${esc(it.name)}"
-                        placeholder="Food item"
-                        data-item-field="name"
-                        data-item-id="${esc(it.id)}"
-                      />
+                      <input class="field-input" style="height:34px;font-size:13.5px;font-weight:700;" type="text" value="${esc(it.name)}" placeholder="Food item" data-item-field="name" data-item-id="${esc(it.id)}" />
                       ${it.confidence ? `<span class="conf-pill ${esc(it.confidence)}">${esc(it.confidence)}</span>` : ''}
                     </div>
                     <button class="text-action-btn danger" data-remove-review-item="${esc(it.id)}" type="button">✕</button>
                   </div>
 
-                  <input
-                    class="field-input"
-                    style="height:32px;font-size:12.5px;color:var(--ink-2);"
-                    type="text"
-                    value="${esc(it.portion)}"
-                    placeholder="Portion (e.g. 6 oz, 1 cup)"
-                    data-item-field="portion"
-                    data-item-id="${esc(it.id)}"
-                  />
+                  <input class="field-input" style="height:32px;font-size:12.5px;color:var(--ink-2);border-color:var(--hairline);" type="text" value="${esc(it.portion)}" placeholder="Portion (e.g. 6 oz, 1 bowl)" data-item-field="portion" data-item-id="${esc(it.id)}" />
 
                   <div class="macro-edit-grid">
                     <div class="macro-edit-cell">
@@ -1274,7 +1108,7 @@ function renderMealReviewModal() {
                       <input class="macro-mini-input" type="number" inputmode="numeric" min="0" value="${it.kcal}" data-item-field="kcal" data-item-id="${esc(it.id)}" />
                     </div>
                     <div class="macro-edit-cell">
-                      <label style="color:var(--accent);">Pro (g)</label>
+                      <label style="color:var(--coral);">Pro (g)</label>
                       <input class="macro-mini-input" type="number" inputmode="decimal" step="0.5" min="0" value="${it.protein}" data-item-field="protein" data-item-id="${esc(it.id)}" />
                     </div>
                     <div class="macro-edit-cell">
@@ -1282,7 +1116,7 @@ function renderMealReviewModal() {
                       <input class="macro-mini-input" type="number" inputmode="decimal" step="0.5" min="0" value="${it.carbs}" data-item-field="carbs" data-item-id="${esc(it.id)}" />
                     </div>
                     <div class="macro-edit-cell">
-                      <label style="color:var(--macro-f);">Fat (g)</label>
+                      <label style="color:var(--amber);">Fat (g)</label>
                       <input class="macro-mini-input" type="number" inputmode="decimal" step="0.5" min="0" value="${it.fat}" data-item-field="fat" data-item-id="${esc(it.id)}" />
                     </div>
                   </div>
@@ -1292,13 +1126,11 @@ function renderMealReviewModal() {
                   .join('')
           }
 
-          <button class="secondary-btn" style="width:100%;" data-action="add-blank-item" type="button">
-            + Add Item
-          </button>
+          <button class="secondary-btn" style="width:100%;" data-action="add-blank-item" type="button">+ Add Item</button>
         </div>
 
         <div class="modal-footer">
-          <button class="primary-btn" id="save-reviewed-meal-btn" data-action="save-meal-draft" type="button" ${draft.items.length === 0 ? 'disabled' : ''}>
+          <button class="primary-btn cobalt-btn" id="save-reviewed-meal-btn" data-action="save-meal-draft" type="button" ${draft.items.length === 0 ? 'disabled' : ''}>
             Save Meal (${totals.kcal} kcal · ${totals.protein}g P)
           </button>
         </div>
@@ -1323,37 +1155,30 @@ function renderCoachSyncModal() {
         </div>
 
         <div class="modal-body">
-          <section class="card card-tight">
+          <section class="card-flat">
             <div class="section-label">1 · Export Progress Snapshot</div>
             <p class="small muted" style="margin:0 0 10px;">
-              Bundles training (${stats.completedDays}/84, ${stats.totalMilesLogged} mi), latest lift lbs, PCL knee trend (${knee.todayStatus.label}), and 7-day calorie &amp; protein adherence (${adherence.daysLogged}d logged${adherence.avgKcal != null ? ` · avg ${adherence.avgKcal} kcal / ${adherence.avgProteinG}g P` : ''}). Never includes your API key.
+              Training (${stats.completedDays}/84, ${stats.totalMilesLogged} mi), latest lift lbs, PCL knee (${knee.todayStatus.label}), and 7d diet (${adherence.daysLogged}d${adherence.avgKcal != null ? ` · avg ${adherence.avgKcal} kcal / ${adherence.avgProteinG}g P` : ''}). API key is never included.
             </p>
             <div class="sync-actions">
-              <button class="primary-btn" id="copy-snapshot-btn" data-action="copy-snapshot" type="button" style="height:42px;">
-                Copy Coach Snapshot
-              </button>
-              <button class="secondary-btn" id="download-snapshot-btn" data-action="download-snapshot" type="button" style="height:42px;">
-                .JSON
-              </button>
+              <button class="primary-btn cobalt-btn" id="copy-snapshot-btn" data-action="copy-snapshot" type="button" style="height:42px;">Copy Coach Snapshot</button>
+              <button class="secondary-btn" id="download-snapshot-btn" data-action="download-snapshot" type="button" style="height:42px;">.JSON</button>
             </div>
           </section>
 
-          <section class="card card-tight">
+          <section class="card-flat">
             <div class="row-between" style="margin-bottom:6px;">
               <div class="section-label" style="margin:0;">2 · Apply CADENCE_PATCH_V1</div>
               <div style="display:flex;gap:4px;">
-                <button class="text-action-btn" id="load-example-patch-btn" data-action="load-example-patch" type="button">Load Example</button>
+                <button class="text-action-btn" id="load-example-patch-btn" data-action="load-example-patch" type="button">Example</button>
                 <button class="text-action-btn" id="clear-patch-btn" data-action="clear-patch" type="button">Clear</button>
               </div>
             </div>
-            <p class="small muted" style="margin:0 0 8px;">
-              Paste a <span class="mono">CADENCE_PATCH_V1</span> JSON block (training &amp; diet ops). Live diff previews below before applying.
-            </p>
             <textarea id="patch-json-input" class="patch-textarea" placeholder="Paste CADENCE_PATCH_V1 JSON here..." spellcheck="false">${esc(ui.patchDraftText)}</textarea>
             <div id="patch-preview-root"></div>
           </section>
 
-          <section class="card card-tight">
+          <section class="card-flat">
             <div class="row-between" style="margin-bottom:6px;">
               <div class="section-label" style="margin:0;">Applied Patches (${patches.length})</div>
               <span class="small muted mono">${plan.meta.totalPlannedMiles} mi plan</span>
@@ -1367,16 +1192,16 @@ function renderCoachSyncModal() {
                       (p) => `
                   <div class="patch-history-item">
                     <div style="min-width:0;">
-                      <div style="font-weight:700;font-size:13px;">${esc(p.patchId)}</div>
+                      <div style="font-weight:800;font-size:13px;">${esc(p.patchId)}</div>
                       <div class="small muted">${esc(p.coachSummary)}</div>
-                      <div class="small mono" style="color:var(--ink-3);margin-top:2px;">Applied ${(p.appliedAt || '').slice(0, 10)} · ${(p.operations || []).length} ops</div>
+                      <div class="small mono" style="color:var(--ink-3);margin-top:2px;">${(p.appliedAt || '').slice(0, 10)} · ${(p.operations || []).length} ops</div>
                     </div>
                     <button class="revert-btn" data-revert-patch="${esc(p.patchId)}" type="button">Undo</button>
                   </div>
                 `
                     )
                     .join('')
-                : `<p class="small muted" style="margin:0;">No patches applied yet — running baseline 12-week plan.</p>`
+                : `<p class="small muted" style="margin:0;">No patches applied yet.</p>`
             }
           </section>
         </div>
@@ -1405,7 +1230,7 @@ function renderPatchPreviewInPlace() {
   if (!res.ok) {
     previewRoot.innerHTML = `
       <div class="preview-box error" role="alert">
-        <div style="font-weight:700;font-size:13px;">Patch Validation Failed</div>
+        <div style="font-weight:800;font-size:13px;">Patch Validation Failed</div>
         <ul style="margin:0;padding-left:18px;font-size:12.5px;">
           ${res.errors.map((err) => `<li>${esc(err)}</li>`).join('')}
         </ul>
@@ -1418,17 +1243,12 @@ function renderPatchPreviewInPlace() {
     <div class="preview-box" id="valid-patch-preview">
       <div class="row-between">
         <div>
-          <div class="section-label" style="margin-bottom:2px;color:var(--accent);">Live Patch Preview · Ready</div>
-          <div style="font-size:13.5px;font-weight:700;">${esc(res.patch.patchId)}</div>
+          <div class="section-label" style="margin-bottom:2px;color:var(--ink);">Live Preview · Ready</div>
+          <div style="font-size:13.5px;font-weight:800;">${esc(res.patch.patchId)}</div>
         </div>
         <span class="meta-chip mono">${res.diffs.length} change${res.diffs.length === 1 ? '' : 's'}</span>
       </div>
-      <p class="small" style="margin:0;color:var(--ink-1);">${esc(res.patch.coachSummary)}</p>
-      ${
-        res.warnings.length > 0
-          ? `<div class="small" style="color:var(--pcl-amber-ink);font-weight:600;">⚠ ${esc(res.warnings.join(' '))}</div>`
-          : ''
-      }
+      <p class="small" style="margin:0;">${esc(res.patch.coachSummary)}</p>
       <div class="diff-list">
         ${res.diffs
           .map(
@@ -1446,7 +1266,7 @@ function renderPatchPreviewInPlace() {
           .join('')}
       </div>
       <button class="primary-btn" id="apply-patch-btn" data-action="apply-patch" type="button" style="height:42px;">
-        Apply CADENCE_PATCH_V1 to Plan
+        Apply CADENCE_PATCH_V1
       </button>
     </div>
   `;
@@ -1460,33 +1280,33 @@ function renderSettingsModal() {
     <div class="modal-backdrop">
       <div class="modal-sheet">
         <div class="modal-header">
-          <h2 class="modal-title">Settings &amp; Nutrition Targets</h2>
+          <h2 class="modal-title">Settings</h2>
           <button class="text-action-btn" data-modal-action="close" type="button">Done</button>
         </div>
 
         <div class="modal-body">
-          <section class="card card-tight">
-            <div class="section-label">Gemini AI Meal Logging (Stored Locally Only)</div>
+          <section class="card-flat">
+            <div class="section-label">Gemini AI Meal Logging (Device-Only)</div>
             <div style="display:flex;flex-direction:column;gap:10px;">
               <div>
                 <label class="field-label" for="set-gemini-key">Gemini API Key</label>
                 <input id="set-gemini-key" class="field-input mono" type="password" autocomplete="off" placeholder="AIza..." value="${esc(keys.geminiApiKey)}" />
               </div>
               <div>
-                <label class="field-label" for="set-gemini-model">Gemini Model</label>
+                <label class="field-label" for="set-gemini-model">Model</label>
                 <select id="set-gemini-model" class="field-input">
                   <option value="gemini-2.5-flash" ${keys.geminiModel === 'gemini-2.5-flash' ? 'selected' : ''}>gemini-2.5-flash (Recommended)</option>
                   <option value="gemini-2.0-flash" ${keys.geminiModel === 'gemini-2.0-flash' ? 'selected' : ''}>gemini-2.0-flash</option>
                 </select>
               </div>
               <div class="small muted">
-                Get a free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:var(--cobalt);font-weight:600;">aistudio.google.com/apikey</a>. Saved strictly on this device, sent via <span class="mono">x-goog-api-key</span> header, and excluded from Coach Sync exports.
+                Get a key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:var(--cobalt);font-weight:700;">aistudio.google.com/apikey</a>. Saved locally only, sent via <span class="mono">x-goog-api-key</span> header, never exported.
               </div>
             </div>
           </section>
 
-          <section class="card card-tight">
-            <div class="section-label">12-Week Cut Targets (172 → 160 lbs · 5'9")</div>
+          <section class="card-flat">
+            <div class="section-label">12-Week Cut Targets (172 → 160 lbs)</div>
             <div class="settings-grid-3" style="margin-bottom:10px;">
               <div>
                 <label class="field-label" for="set-lift-kcal">Lift / Rest</label>
@@ -1507,7 +1327,7 @@ function renderSettingsModal() {
                 <input id="set-protein" class="field-input mono" type="number" step="5" value="${dt.proteinG}" />
               </div>
               <div>
-                <label class="field-label" for="set-carbs">Base Carbs (g)</label>
+                <label class="field-label" for="set-carbs">Carbs (g)</label>
                 <input id="set-carbs" class="field-input mono" type="number" step="5" value="${dt.carbsG}" />
               </div>
               <div>
@@ -1517,36 +1337,36 @@ function renderSettingsModal() {
             </div>
             <div class="toggle-row">
               <div>
-                <div style="font-weight:600;">Auto-Switch Week 12 Maintenance</div>
-                <div class="small muted">Switches to ~${dt.taperKcal} kcal during Week 12 taper</div>
+                <div style="font-weight:700;">Auto-Switch Week 12 Maintenance</div>
+                <div class="small muted">Switches to ~${dt.taperKcal} kcal in Week 12</div>
               </div>
               <button class="switch-btn ${dt.taperAutoSwitch ? 'on' : ''}" data-action="toggle-taper-auto" type="button"></button>
             </div>
           </section>
 
-          <section class="card card-tight">
-            <div class="section-label">Tour Dates &amp; Timer Preferences</div>
+          <section class="card-flat">
+            <div class="section-label">Tour Dates &amp; Timers</div>
             <div class="settings-grid" style="margin-bottom:8px;">
               <div>
-                <label class="field-label" for="plan-start-input">Plan Start Date</label>
+                <label class="field-label" for="plan-start-input">Plan Start</label>
                 <input id="plan-start-input" class="field-input mono" type="date" value="${esc(store.state.planStartDate)}" />
               </div>
               <div>
-                <label class="field-label" for="tour-date-input">420-Mi Tour Date</label>
+                <label class="field-label" for="tour-date-input">420-Mi Tour</label>
                 <input id="tour-date-input" class="field-input mono" type="date" value="${esc(store.state.tourDate)}" />
               </div>
             </div>
             <div class="toggle-row">
               <div>
-                <div style="font-weight:600;">Auto-Start Rest Timer</div>
-                <div class="small muted">Launches floating rest timer on set check-off</div>
+                <div style="font-weight:700;">Auto-Start Rest Timer</div>
+                <div class="small muted">Starts rest countdown on set check-off</div>
               </div>
               <button class="switch-btn ${store.state.autoRestTimer ? 'on' : ''}" data-action="toggle-auto-rest" type="button"></button>
             </div>
             <div class="toggle-row">
               <div>
-                <div style="font-weight:600;">Interval &amp; Rest Audio Cues</div>
-                <div class="small muted">Web Audio chimes for cycling transitions &amp; rest</div>
+                <div style="font-weight:700;">Audio Cues</div>
+                <div class="small muted">Web Audio chimes for intervals &amp; rest</div>
               </div>
               <button class="switch-btn ${store.state.audioEnabled ? 'on' : ''}" data-action="toggle-audio-pref" type="button"></button>
             </div>
@@ -1563,7 +1383,7 @@ function renderSettingsModal() {
   `;
 }
 
-// ---------- Photo & Text Analysis Handlers ----------
+// ---------- Photo & Inline Text Analysis Handlers ----------
 async function handleSelectedPhotoFile(file) {
   if (!file) return;
   ui.modal = 'ai_loading';
@@ -1603,10 +1423,11 @@ async function handleSelectedPhotoFile(file) {
   }
 }
 
-async function handleTextMealSubmit() {
-  const text = ui.textMealDraft.trim();
+async function handleInlineTextMealSubmit() {
+  const text = ui.composerText.trim();
   if (!text) {
-    showToast('Type what you ate first');
+    document.getElementById('inline-meal-composer-input')?.focus();
+    showToast('Type what you ate, or tap the camera icon');
     return;
   }
 
@@ -1634,7 +1455,7 @@ async function handleTextMealSubmit() {
       photoRecord: null,
       items: result.items,
     };
-    ui.textMealDraft = '';
+    ui.composerText = '';
     ui.modal = 'meal_review';
     renderModal();
   } catch (err) {
@@ -1655,13 +1476,18 @@ galleryInput.addEventListener('change', (e) => {
   handleSelectedPhotoFile(file);
 });
 
-// ---------- Main Render Dispatcher ----------
-function renderApp() {
+// ---------- Main Render Dispatcher (Animate ONLY on Tab/View Switch!) ----------
+function renderApp({ animate = false } = {}) {
   renderHeader();
+  updateNavBar();
 
-  document.querySelectorAll('.nav-tab').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.tab === ui.activeTab);
-  });
+  if (animate) {
+    mainEl.classList.remove('view-enter');
+    void mainEl.offsetWidth; // Reflow to re-trigger smooth animation
+    mainEl.classList.add('view-enter');
+  } else {
+    mainEl.classList.remove('view-enter');
+  }
 
   if (ui.activeTab === 'home') renderHomeTab();
   else if (ui.activeTab === 'exercise') renderExerciseTab();
@@ -1674,12 +1500,13 @@ function renderApp() {
 document.querySelector('.bottom-nav').addEventListener('click', (e) => {
   const tabBtn = e.target.closest('[data-tab]');
   if (!tabBtn) return;
-  ui.activeTab = tabBtn.dataset.tab;
+  const nextTab = tabBtn.dataset.tab;
+  const changed = nextTab !== ui.activeTab;
+  ui.activeTab = nextTab;
   if (ui.activeTab === 'exercise') {
-    const curDay = getDayByKey(store.getPlan(), store.state.selectedDayKey);
-    ui.planSelectedWeek = curDay.week;
+    ui.planSelectedWeek = getDayByKey(store.getPlan(), store.state.selectedDayKey).week;
   }
-  renderApp();
+  renderApp({ animate: changed });
   window.scrollTo({ top: 0, behavior: 'instant' });
 });
 
@@ -1698,7 +1525,7 @@ document.getElementById('header-settings-btn').addEventListener('click', () => {
   renderModal();
 });
 
-// ---------- Shared Coach Snapshot Helpers ----------
+// ---------- Coach Snapshot Helpers ----------
 async function copyCoachSnapshot() {
   const snap = buildCoachSnapshot(store.state, store.getPlan(), {
     getProgressStats: () => store.getProgressStats(),
@@ -1710,7 +1537,7 @@ async function copyCoachSnapshot() {
   });
   try {
     await navigator.clipboard.writeText(snap.clipboardText);
-    showToast('Coach Snapshot copied (Training + Diet)!');
+    showToast('Coach Snapshot copied!');
   } catch {
     const ta = document.createElement('textarea');
     ta.value = snap.clipboardText;
@@ -1741,18 +1568,67 @@ function downloadCoachSnapshot() {
   showToast('Snapshot JSON downloaded');
 }
 
+function openBlankManualMeal() {
+  ui.mealDraft = {
+    id: null,
+    date: store.state.selectedDietDate || todayISO(),
+    time: nowHHMM(),
+    mealName: 'Logged Meal',
+    source: 'manual',
+    sourceText: '',
+    photoId: null,
+    photoRecord: null,
+    items: [
+      {
+        id: `item_${Date.now()}`,
+        name: '',
+        portion: '',
+        kcal: 0,
+        protein: 0,
+        carbs: 0,
+        fat: 0,
+        confidence: null,
+      },
+    ],
+  };
+  ui.modal = 'meal_review';
+  renderModal();
+}
+
 // ---------- Main Content Click Delegation ----------
 mainEl.addEventListener('click', async (e) => {
+  // Exercise Workout | 12-Week Plan switcher
   const exViewBtn = e.target.closest('[data-ex-view]');
   if (exViewBtn) {
-    ui.exerciseView = exViewBtn.dataset.exView;
+    const next = exViewBtn.dataset.exView;
+    const changed = next !== ui.exerciseView;
+    ui.exerciseView = next;
     if (ui.exerciseView === 'plan') {
       ui.planSelectedWeek = getDayByKey(store.getPlan(), store.state.selectedDayKey).week;
     }
-    renderExerciseTab();
+    renderApp({ animate: changed });
     return;
   }
 
+  // 1-Tap PCL Knee Quick Pills
+  const kneeQuick = e.target.closest('[data-knee-quick]');
+  if (kneeQuick) {
+    const lvl = kneeQuick.dataset.kneeQuick;
+    const preset =
+      lvl === 'green'
+        ? { pain: 0, swelling: 'none', msg: 'PCL Knee: Clear (0/10)' }
+        : lvl === 'amber'
+        ? { pain: 3, swelling: 'mild', msg: 'PCL Knee: Mild — ease load 15%' }
+        : { pain: 6, swelling: 'moderate', msg: 'PCL Knee: Flare — protect knee today' };
+    store.saveKneeCheckIn({ pain: preset.pain, swelling: preset.swelling, date: todayISO() });
+    audioEngine.playCheckPop();
+    ui.kneeDetailOpen = false;
+    showToast(preset.msg);
+    renderApp();
+    return;
+  }
+
+  // Strength Set Check-off
   const toggleSetBtn = e.target.closest('[data-toggle-set]');
   if (toggleSetBtn) {
     const exId = toggleSetBtn.dataset.toggleSet;
@@ -1782,6 +1658,7 @@ mainEl.addEventListener('click', async (e) => {
     return;
   }
 
+  // Cycling Interval Controls
   const intervalJump = e.target.closest('[data-interval-jump]');
   if (intervalJump) {
     intervalTimer.jumpToBlock(Number(intervalJump.dataset.intervalJump), true);
@@ -1808,6 +1685,7 @@ mainEl.addEventListener('click', async (e) => {
     return;
   }
 
+  // Knee 0-10 detail selectors
   const painBtn = e.target.closest('[data-knee-pain]');
   if (painBtn) {
     ui.kneeDraftPain = Number(painBtn.dataset.kneePain);
@@ -1821,21 +1699,23 @@ mainEl.addEventListener('click', async (e) => {
     return;
   }
 
+  // Plan Week / Day selection
   const weekChip = e.target.closest('[data-select-week]');
   if (weekChip) {
     ui.planSelectedWeek = Number(weekChip.dataset.selectWeek);
-    renderExerciseTab();
+    renderApp();
     return;
   }
   const openDay = e.target.closest('[data-open-day]');
   if (openDay) {
     store.setSelectedDayKey(openDay.dataset.openDay);
     ui.exerciseView = 'today';
-    renderApp();
+    renderApp({ animate: true });
     window.scrollTo({ top: 0, behavior: 'instant' });
     return;
   }
 
+  // Diet photo viewer / edit / delete
   const viewPhoto = e.target.closest('[data-view-photo]');
   if (viewPhoto) {
     const photoRec = store.getPhoto(viewPhoto.dataset.viewPhoto);
@@ -1847,7 +1727,6 @@ mainEl.addEventListener('click', async (e) => {
     }
     return;
   }
-
   const editMealBtn = e.target.closest('[data-edit-meal]');
   if (editMealBtn) {
     const meal = store.getMealById(editMealBtn.dataset.editMeal);
@@ -1858,7 +1737,6 @@ mainEl.addEventListener('click', async (e) => {
     }
     return;
   }
-
   const deleteMealBtn = e.target.closest('[data-delete-meal]');
   if (deleteMealBtn) {
     await store.deleteMeal(deleteMealBtn.dataset.deleteMeal);
@@ -1874,12 +1752,12 @@ mainEl.addEventListener('click', async (e) => {
   if (action === 'go-exercise') {
     ui.activeTab = 'exercise';
     ui.exerciseView = 'today';
-    renderApp();
+    renderApp({ animate: true });
     window.scrollTo({ top: 0, behavior: 'instant' });
   } else if (action === 'go-diet') {
     ui.activeTab = 'diet';
     store.setSelectedDietDate(todayISO());
-    renderApp();
+    renderApp({ animate: true });
     window.scrollTo({ top: 0, behavior: 'instant' });
   } else if (action === 'prev-day') {
     const idx = dayKeyToIndex(store.state.selectedDayKey);
@@ -1905,8 +1783,8 @@ mainEl.addEventListener('click', async (e) => {
   } else if (action === 'jump-diet-today') {
     store.setSelectedDietDate(todayISO());
     renderApp();
-  } else if (action === 'toggle-knee-form') {
-    ui.kneeFormExpanded = !ui.kneeFormExpanded;
+  } else if (action === 'toggle-knee-detail') {
+    ui.kneeDetailOpen = !ui.kneeDetailOpen;
     renderApp();
   } else if (action === 'save-knee') {
     store.saveKneeCheckIn({
@@ -1914,7 +1792,7 @@ mainEl.addEventListener('click', async (e) => {
       swelling: ui.kneeDraftSwelling,
       date: todayISO(),
     });
-    ui.kneeFormExpanded = false;
+    ui.kneeDetailOpen = false;
     showToast('PCL knee check-in saved');
     renderApp();
   } else if (action === 'toggle-ride-complete') {
@@ -1932,10 +1810,10 @@ mainEl.addEventListener('click', async (e) => {
     cameraInput.click();
   } else if (action === 'pick-gallery') {
     galleryInput.click();
-  } else if (action === 'open-text-meal') {
-    ui.modal = 'text_meal';
-    renderModal();
-    setTimeout(() => document.getElementById('text-meal-input')?.focus(), 50);
+  } else if (action === 'submit-inline-meal') {
+    await handleInlineTextMealSubmit();
+  } else if (action === 'open-blank-manual-meal') {
+    openBlankManualMeal();
   } else if (action === 'open-coach-modal') {
     ui.modal = 'coach_sync';
     renderModal();
@@ -1947,8 +1825,13 @@ mainEl.addEventListener('click', async (e) => {
   }
 });
 
-// Main Content Input Delegation
+// Main Content Input & Enter Delegation (zero keyboard focus loss!)
 mainEl.addEventListener('input', (e) => {
+  if (e.target.id === 'inline-meal-composer-input') {
+    ui.composerText = e.target.value;
+    return;
+  }
+
   const setInput = e.target.closest('[data-set-input]');
   if (setInput) {
     const dayKey = store.state.selectedDayKey;
@@ -1966,7 +1849,7 @@ mainEl.addEventListener('input', (e) => {
     const log = store.state.logs[store.state.selectedDayKey] || {};
     if (btn && e.target.value) {
       btn.textContent = log.completed
-        ? `✓ Ride Completed (${e.target.value} mi) · Tap to Undo`
+        ? `✓ Ride Completed (${e.target.value} mi) · Undo`
         : `Complete Ride (${e.target.value} mi)`;
     }
     return;
@@ -1974,6 +1857,13 @@ mainEl.addEventListener('input', (e) => {
 
   if (e.target.id === 'ride-rpe-input') {
     store.updateRideField(store.state.selectedDayKey, 'rpe', e.target.value || null);
+  }
+});
+
+mainEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.id === 'inline-meal-composer-input') {
+    e.preventDefault();
+    handleInlineTextMealSubmit();
   }
 });
 
@@ -2006,33 +1896,8 @@ modalRoot.addEventListener('click', async (e) => {
   if (!actBtn) return;
   const action = actBtn.dataset.action;
 
-  if (action === 'analyze-text-meal') {
-    await handleTextMealSubmit();
-  } else if (action === 'open-blank-manual-meal') {
-    ui.mealDraft = {
-      id: null,
-      date: store.state.selectedDietDate || todayISO(),
-      time: nowHHMM(),
-      mealName: 'Logged Meal',
-      source: 'manual',
-      sourceText: '',
-      photoId: null,
-      photoRecord: null,
-      items: [
-        {
-          id: `item_${Date.now()}`,
-          name: '',
-          portion: '',
-          kcal: 0,
-          protein: 0,
-          carbs: 0,
-          fat: 0,
-          confidence: null,
-        },
-      ],
-    };
-    ui.modal = 'meal_review';
-    renderModal();
+  if (action === 'open-blank-manual-meal') {
+    openBlankManualMeal();
   } else if (action === 'add-blank-item' && ui.mealDraft) {
     ui.mealDraft.items.push({
       id: `item_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
@@ -2051,7 +1916,7 @@ modalRoot.addEventListener('click', async (e) => {
     ui.mealDraft = null;
     ui.activeTab = 'diet';
     showToast('Meal saved!');
-    renderApp();
+    renderApp({ animate: true });
   } else if (action === 'open-settings-modal') {
     ui.modal = 'settings';
     renderModal();
@@ -2127,24 +1992,16 @@ modalRoot.addEventListener('click', async (e) => {
   }
 });
 
-// Modal Input Delegation (zero keyboard focus loss!)
 modalRoot.addEventListener('input', (e) => {
-  if (e.target.id === 'text-meal-input') {
-    ui.textMealDraft = e.target.value;
-    return;
-  }
-
   if (e.target.id === 'patch-json-input') {
     ui.patchDraftText = e.target.value;
     renderPatchPreviewInPlace();
     return;
   }
-
   if (e.target.id === 'review-meal-name' && ui.mealDraft) {
     ui.mealDraft.mealName = e.target.value;
     return;
   }
-
   if (e.target.id === 'review-meal-time' && ui.mealDraft) {
     ui.mealDraft.time = e.target.value;
     return;
@@ -2166,9 +2023,9 @@ modalRoot.addEventListener('input', (e) => {
       if (strip) {
         strip.innerHTML = `
           <div><div class="review-tot-val">${totals.kcal}</div><div class="review-tot-lbl">kcal</div></div>
-          <div><div class="review-tot-val" style="color:#6EE7B7;">${totals.protein}g</div><div class="review-tot-lbl">Protein</div></div>
-          <div><div class="review-tot-val" style="color:#93C5FD;">${totals.carbs}g</div><div class="review-tot-lbl">Carbs</div></div>
-          <div><div class="review-tot-val" style="color:#FCD34D;">${totals.fat}g</div><div class="review-tot-lbl">Fat</div></div>
+          <div><div class="review-tot-val" style="color:#FF8FA3;">${totals.protein}g</div><div class="review-tot-lbl">Protein</div></div>
+          <div><div class="review-tot-val" style="color:#93B4FF;">${totals.carbs}g</div><div class="review-tot-lbl">Carbs</div></div>
+          <div><div class="review-tot-val" style="color:#FFE600;">${totals.fat}g</div><div class="review-tot-lbl">Fat</div></div>
         `;
       }
       const saveBtn = document.getElementById('save-reviewed-meal-btn');
@@ -2182,7 +2039,7 @@ modalRoot.addEventListener('input', (e) => {
 // ---------- Boot & Hydrate IndexedDB ----------
 updateOnlineBadge();
 registerSW();
-renderApp();
+renderApp({ animate: true });
 
 store.initIndexedDB().then(() => {
   renderApp();
