@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cadence-pcl-v3.1.0';
+const CACHE_NAME = 'cadence-pcl-v4.0.0';
 
 const CORE_ASSETS = [
   './',

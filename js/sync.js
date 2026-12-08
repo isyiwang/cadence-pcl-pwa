@@ -345,7 +345,7 @@ function applyOperationToPlan(plan, op, currentDietTargets = null) {
       taperKcal: ['W12 Taper kcal', 'kcal'],
       proteinG: ['Protein', 'g'],
       carbsG: ['Base Carbs', 'g'],
-      fatG: ['Fat', 'g'],
+      fatG: ['Fats', 'g'],
     };
     const beforeParts = [];
     const afterParts = [];

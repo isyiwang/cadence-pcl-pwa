@@ -474,7 +474,7 @@ button {
   font-size: 13px;
   font-weight: 600;
   color: var(--ink-2);
-  margin-left: 4px;
+  margin-left: 6px;
   letter-spacing: 0;
 }
 
@@ -1528,6 +1528,463 @@ button {
   white-space: nowrap;
 }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+
+/* ---------- v4.0 UX Upgrades (Strava · Nike · Dribbble · MacroFactor) ---------- */
+
+/* 1. 4-Stage Tour Journey Bar (Inside Home Hero) */
+.stage-bar-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.stage-track {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+
+.stage-fill {
+  height: 100%;
+  background: #60A5FA;
+  border-radius: var(--radius-pill);
+  transition: width 0.5s var(--ease-smooth);
+}
+
+.stage-lbl {
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.5);
+  margin-top: 4px;
+}
+
+.stage-lbl.current {
+  color: #93C5FD;
+  font-weight: 700;
+}
+
+/* 2. Strava-Style 7-Day Activity Bubble Strip */
+.strava-week-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+  text-align: center;
+}
+
+.strava-day-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 0;
+  transition: transform 0.14s var(--ease-spring);
+}
+
+.strava-day-btn:active {
+  transform: scale(0.92);
+}
+
+.strava-bubble-slot {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+}
+
+.strava-bubble {
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 800;
+  transition: all 0.2s var(--ease-spring);
+}
+
+.strava-bubble.strength {
+  width: 27px;
+  height: 27px;
+  background: var(--bg-subtle);
+  color: var(--emerald);
+  border: 1.5px solid transparent;
+}
+
+.strava-bubble.cycling {
+  width: 32px;
+  height: 32px;
+  background: var(--bg-subtle);
+  color: var(--cobalt);
+  border: 1.5px solid transparent;
+}
+
+.strava-bubble.selected.strength {
+  background: var(--emerald-soft);
+  border-color: var(--emerald);
+}
+
+.strava-bubble.selected.cycling {
+  background: var(--cobalt-soft);
+  border-color: var(--cobalt);
+}
+
+.strava-bubble.done.strength {
+  background: var(--emerald);
+  color: #FFFFFF;
+}
+
+.strava-bubble.done.cycling {
+  background: var(--cobalt);
+  color: #FFFFFF;
+}
+
+.strava-day-lbl {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.strava-day-lbl.selected {
+  color: var(--ink);
+  font-weight: 800;
+}
+
+/* 3. Clean 3-Column Full Macro Names (Protein / Carbs / Fats) */
+.macro-3col-clean {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.macro-3col-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.macro-3col-name {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-2);
+  display: flex;
+  align-items: center;
+}
+
+.macro-3col-val {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.macro-3col-sub {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+/* 4. Nike Focus Mode & Session Complete Receipt */
+.focus-toggle-pill {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 700;
+  transition: all 0.16s var(--ease-smooth);
+  white-space: nowrap;
+}
+
+.focus-toggle-pill.active {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #FFFFFF;
+}
+
+.focus-nav-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.focus-dots {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.focus-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 99px;
+  background: var(--bg-inset);
+  transition: all 0.22s var(--ease-spring);
+}
+
+.focus-dot.active {
+  width: 18px;
+  background: var(--ink);
+}
+
+.focus-dot.done {
+  background: var(--emerald);
+}
+
+.receipt-card {
+  background: var(--ink);
+  color: #FFFFFF;
+  border-radius: var(--radius-lg);
+  padding: 24px 18px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  animation: viewFadeSlide 0.28s var(--ease-smooth) both;
+}
+
+.receipt-check {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  background: var(--emerald);
+  color: #FFFFFF;
+  display: grid;
+  place-items: center;
+  margin: 0 auto;
+  animation: checkPop 0.35s var(--ease-spring);
+}
+
+.receipt-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 13px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.receipt-stat-val {
+  font-family: var(--font-mono);
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.receipt-stat-lbl {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.65);
+  margin-top: 2px;
+}
+
+/* 5. Sweaty-Thumb -5 / +5 lb Quick Stepper Tray */
+.stepper-tray {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  padding: 9px 10px;
+  margin-bottom: 10px;
+}
+
+.stepper-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-3);
+  margin-bottom: 5px;
+}
+
+.stepper-ctrl {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.stepper-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+  display: grid;
+  place-items: center;
+  transition: transform 0.12s var(--ease-spring), background 0.12s;
+  flex-shrink: 0;
+}
+
+.stepper-btn:active {
+  transform: scale(0.9);
+  background: var(--bg-subtle);
+}
+
+.stepper-val {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+  text-align: center;
+}
+
+/* 6. Diet 7-Day Horizontal Calendar Ribbon w/ Mini Rings */
+.diet-ribbon-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.diet-ribbon-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 3px;
+  text-align: center;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.diet-day-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 2px;
+  border-radius: 11px;
+  border: 1px solid transparent;
+  background: transparent;
+  transition: all 0.16s var(--ease-smooth);
+}
+
+.diet-day-cell.selected {
+  background: var(--bg-card);
+  border-color: var(--border);
+}
+
+.diet-day-letter {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink-3);
+}
+
+.diet-day-cell.selected .diet-day-letter,
+.diet-day-cell.selected .diet-day-num {
+  color: var(--ink);
+}
+
+.diet-day-num {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink-3);
+}
+
+/* 7. 1-Tap Recent Meals Strip (Strictly Hidden Scrollbar!) */
+.recent-meals-strip {
+  display: flex;
+  gap: 7px;
+  overflow-x: auto;
+  padding: 2px 0;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.recent-meals-strip::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.recent-meal-chip {
+  flex-shrink: 0;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  transition: transform 0.14s var(--ease-spring), border-color 0.14s, background 0.14s;
+}
+
+.recent-meal-chip:hover {
+  border-color: #CFCBC0;
+  background: var(--bg-subtle);
+}
+
+.recent-meal-chip:active {
+  transform: scale(0.95);
+}
+
+.recent-meal-chip .chip-pro {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--emerald);
+}
+
+/* 8. Smart Plate Multipliers & Cooking Oil Chip */
+.mult-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.mult-btn {
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-canvas);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-2);
+  transition: all 0.14s var(--ease-spring);
+}
+
+.mult-btn:active {
+  transform: scale(0.94);
+}
+
+.mult-btn.active {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #FFFFFF;
+}
+
+.oil-chip-btn {
+  width: 100%;
+  height: 38px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: all 0.15s var(--ease-smooth);
+}
+
+.oil-chip-btn.active {
+  background: var(--amber-soft);
+  border-color: #FDE68A;
+  color: #92400E;
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

@@ -931,6 +931,29 @@ class CadenceStore {
     const daysToTour = diffDaysISO(todayISO(), this.state.tourDate);
     const currentDayObj = getDayByKey(plan, this.state.selectedDayKey);
 
+    // 4-Stage Tour Journey progress (Base W1-3, Build W4-6, Peak W7-9, Taper W10-12)
+    const stageDefs = [
+      { id: 1, name: 'Base', weeks: [1, 2, 3] },
+      { id: 2, name: 'Build', weeks: [4, 5, 6] },
+      { id: 3, name: 'Peak', weeks: [7, 8, 9] },
+      { id: 4, name: 'Taper', weeks: [10, 11, 12] },
+    ];
+    const stages = stageDefs.map((st) => {
+      const doneInStage = st.weeks.reduce(
+        (acc, wNum) => acc + (weeklyStats[wNum - 1]?.completedDays || 0),
+        0
+      );
+      const totalInStage = st.weeks.length * 7;
+      const isCurrent = st.weeks.includes(currentDayObj.week);
+      return {
+        ...st,
+        done: doneInStage,
+        total: totalInStage,
+        pct: Math.round((doneInStage / totalInStage) * 100),
+        isCurrent,
+      };
+    });
+
     return {
       completedDays,
       totalDays: 84,
@@ -942,7 +965,64 @@ class CadenceStore {
       currentWeek: currentDayObj.week,
       currentDayOfWeek: currentDayObj.dayOfWeek,
       weeklyStats,
+      stages,
     };
+  }
+
+  /**
+   * 1-Tap Recent Meals for fast repeat logging on Diet tab.
+   * Uses user's own unique recent meals from IndexedDB; seeds 3 starter cut staples until user logs meals.
+   */
+  getRecentRepeatMeals(limit = 8) {
+    const seen = new Set();
+    const userRecent = [];
+
+    for (let i = this.meals.length - 1; i >= 0; i--) {
+      const m = this.meals[i];
+      const key = (m.mealName || '').trim().toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      userRecent.push({
+        key,
+        mealName: m.mealName,
+        totals: m.totals,
+        items: (m.items || []).map((it) => ({ ...it })),
+        isStarter: false,
+      });
+      if (userRecent.length >= limit) return userRecent;
+    }
+
+    if (userRecent.length > 0) return userRecent;
+
+    return [
+      {
+        key: 'starter_whey',
+        mealName: 'Whey Protein Shake',
+        totals: { kcal: 150, protein: 30, carbs: 4, fat: 2 },
+        items: [{ name: 'Whey Protein Isolate', portion: '1 scoop + water', kcal: 150, protein: 30, carbs: 4, fat: 2 }],
+        isStarter: true,
+      },
+      {
+        key: 'starter_yogurt',
+        mealName: 'Greek Yogurt & Berries',
+        totals: { kcal: 230, protein: 24, carbs: 28, fat: 2 },
+        items: [
+          { name: 'Nonfat Greek Yogurt', portion: '225g', kcal: 140, protein: 23, carbs: 9, fat: 1 },
+          { name: 'Mixed Berries & Honey', portion: '1 cup', kcal: 90, protein: 1, carbs: 19, fat: 1 },
+        ],
+        isStarter: true,
+      },
+      {
+        key: 'starter_eggs',
+        mealName: '3 Eggs & Sourdough',
+        totals: { kcal: 360, protein: 24, carbs: 28, fat: 16 },
+        items: [
+          { name: 'Whole Eggs', portion: '3 large', kcal: 210, protein: 18, carbs: 1, fat: 15 },
+          { name: 'Sourdough Toast', portion: '1 slice', kcal: 150, protein: 6, carbs: 27, fat: 1 },
+        ],
+        isStarter: true,
+      },
+    ];
   }
 }
 
