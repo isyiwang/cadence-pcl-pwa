@@ -9,8 +9,7 @@
 import { BASE_PLAN, dayKeyToIndex, getDayByKey, indexToDayKey } from './plan.js';
 import { applyDietPatches, applyPatchesToPlan } from './sync.js';
 import { db } from './db.js';
-import { computeMacrosFromUSDA, sumMealTotals } from './usda.js';
-import { DEFAULT_GEMINI_MODEL } from './nutrition-ai.js';
+import { DEFAULT_GEMINI_MODEL, sumMealTotals } from './nutrition-ai.js';
 
 const STORAGE_KEY = 'cadence_pcl_state_v1';
 
@@ -74,7 +73,6 @@ export function diffDaysISO(fromIso, toIso) {
 }
 
 export function getCalendarDayOfWeek(iso) {
-  // 0 = Sun, 1 = Mon, 2 = Tue, 3 = Wed, 4 = Thu, 5 = Fri, 6 = Sat
   const [y, m, d] = iso.split('-').map(Number);
   return new Date(y, m - 1, d).getDay();
 }
@@ -135,11 +133,29 @@ function createDefaultState() {
     apiKeys: {
       geminiApiKey: '',
       geminiModel: DEFAULT_GEMINI_MODEL,
-      usdaApiKey: '',
     },
     logs: {},
     kneeLogs: {},
     appliedPatches: [],
+  };
+}
+
+function normalizeMealItem(it) {
+  // Backwards-compatible normalization for both v2.1 direct items and legacy items
+  const kcal = it.kcal ?? it.macros?.kcal ?? 0;
+  const protein = it.protein ?? it.macros?.protein ?? 0;
+  const carbs = it.carbs ?? it.macros?.carbs ?? 0;
+  const fat = it.fat ?? it.macros?.fat ?? 0;
+  const portion = it.portion || (it.grams ? `${it.grams}g` : '');
+  return {
+    id: it.id || `it_${Math.random().toString(36).slice(2, 7)}`,
+    name: String(it.name || 'Food item').trim(),
+    portion: String(portion).trim(),
+    kcal: Math.max(0, Math.round(Number(kcal) || 0)),
+    protein: +Math.max(0, Number(protein) || 0).toFixed(1),
+    carbs: +Math.max(0, Number(carbs) || 0).toFixed(1),
+    fat: +Math.max(0, Number(fat) || 0).toFixed(1),
+    confidence: it.confidence || null,
   };
 }
 
@@ -152,9 +168,8 @@ class CadenceStore {
       this.state.dietTargets,
       this.state.appliedPatches
     );
-    // IndexedDB-backed caches
-    this.meals = []; // All meals sorted chronologically
-    this.photos = new Map(); // photoId -> { id, thumbDataUrl, fullDataUrl }
+    this.meals = [];
+    this.photos = new Map();
     this.dbReady = false;
   }
 
@@ -173,7 +188,6 @@ class CadenceStore {
         apiKeys: {
           geminiApiKey: '',
           geminiModel: DEFAULT_GEMINI_MODEL,
-          usdaApiKey: '',
           ...(parsed.apiKeys || {}),
         },
         logs: parsed.logs || {},
@@ -185,7 +199,6 @@ class CadenceStore {
     }
   }
 
-  /** Hydrate meal logs, compressed photos, and mirrored workout state from IndexedDB */
   async initIndexedDB() {
     try {
       const [meals, photosMap, mirroredState] = await Promise.all([
@@ -194,7 +207,6 @@ class CadenceStore {
         db.getKV('cadence_state_mirror'),
       ]);
 
-      // If localStorage was cleared but IndexedDB still has workout state, restore it!
       if (!localStorage.getItem(STORAGE_KEY) && mirroredState) {
         this.state = {
           ...createDefaultState(),
@@ -206,7 +218,6 @@ class CadenceStore {
           apiKeys: {
             geminiApiKey: '',
             geminiModel: DEFAULT_GEMINI_MODEL,
-            usdaApiKey: '',
             ...(mirroredState.apiKeys || {}),
           },
         };
@@ -217,7 +228,12 @@ class CadenceStore {
         );
       }
 
-      this.meals = Array.isArray(meals) ? meals : [];
+      this.meals = Array.isArray(meals)
+        ? meals.map((m) => {
+            const items = (m.items || []).map(normalizeMealItem);
+            return { ...m, items, totals: sumMealTotals(items) };
+          })
+        : [];
       this.photos = photosMap instanceof Map ? photosMap : new Map();
       this.dbReady = true;
       this._notify();
@@ -232,7 +248,6 @@ class CadenceStore {
     } catch {
       // Ignore storage quota errors
     }
-    // Mirror workout + settings state to IndexedDB asynchronously
     db.setKV('cadence_state_mirror', this.state).catch(() => {});
     this._notify();
   }
@@ -599,12 +614,6 @@ class CadenceStore {
 
   // ---------- DIET & MEAL LOGGING (INDEXEDDB) ----------
 
-  /**
-   * Smart daily nutrition targets based on:
-   * - Hard Cycling days (Tue = 2, Thu = 4, Sat = 6) -> ~2,150 kcal (adds cycling fuel carbs)
-   * - Lifting / Rest days -> ~1,900 kcal (155g P, ~195g C, ~60g F)
-   * - Week 12 Taper (days 77..83 from planStartDate) -> ~2,500 kcal maintenance reminder & fuel
-   */
   getDateNutritionTargets(isoDate = todayISO()) {
     const t = this._effectiveDietTargets;
     const offsetDays = diffDaysISO(this.state.planStartDate, isoDate);
@@ -696,34 +705,16 @@ class CadenceStore {
       await db.putPhoto(rec);
     }
 
-    const cleanItems = (mealDraft.items || []).map((it) => {
-      const grams = Math.max(1, Math.round(Number(it.grams) || 0));
-      const per100g = it.usda?.per100g || { kcal: 0, protein: 0, carbs: 0, fat: 0 };
-      const macros = computeMacrosFromUSDA(per100g, grams);
-      return {
-        id: it.id || `it_${Math.random().toString(36).slice(2, 7)}`,
-        name: it.name || it.usda?.description || 'Food item',
-        grams,
-        confidence: it.confidence || null,
-        portionNote: it.portionNote || '',
-        usda: {
-          fdcId: it.usda?.fdcId ?? null,
-          description: it.usda?.description || it.name,
-          dataType: it.usda?.dataType || 'USDA',
-          per100g,
-        },
-        macros,
-      };
-    });
-
+    const cleanItems = (mealDraft.items || []).map(normalizeMealItem);
     const totals = sumMealTotals(cleanItems);
+
     const mealRecord = {
       id,
       date: mealDraft.date || this.state.selectedDietDate || todayISO(),
       time: mealDraft.time || nowHHMM(),
       mealName: (mealDraft.mealName || 'Logged Meal').trim(),
-      mealType: mealDraft.mealType || 'Meal',
-      source: mealDraft.source || (photoId ? 'photo' : 'manual'),
+      source: mealDraft.source || (photoId ? 'photo' : 'text'),
+      sourceText: mealDraft.sourceText || '',
       photoId,
       items: cleanItems,
       totals,
@@ -801,7 +792,6 @@ class CadenceStore {
     };
   }
 
-  /** Recent 7 days calorie & protein adherence for Antigravity Coach Sync */
   getNutritionAdherence7d() {
     const today = todayISO();
     const days = [];
@@ -844,25 +834,6 @@ class CadenceStore {
       kcalWithinTargetDays,
       recentDays: days,
     };
-  }
-
-  /** Unique recently logged USDA foods for 1-tap manual repeat logging */
-  getRecentUsdaFoods(limit = 10) {
-    const seen = new Set();
-    const out = [];
-    for (let i = this.meals.length - 1; i >= 0; i--) {
-      for (const item of this.meals[i].items || []) {
-        const key = item.usda?.fdcId || item.usda?.description;
-        if (!key || seen.has(key)) continue;
-        seen.add(key);
-        out.push({
-          ...item.usda,
-          lastGrams: item.grams,
-        });
-        if (out.length >= limit) return out;
-      }
-    }
-    return out;
   }
 
   // ---------- COACH PATCHES ----------

@@ -1,8 +1,7 @@
 /**
- * Cadence v2 — Main UI Controller & Reactive Renderer
+ * Cadence v2.1 — Main UI Controller & Reactive Renderer
  * 3-Tab Mobile PWA: Home | Exercise | Diet
- * Plus Photo-to-Macro (Gemini Vision -> USDA FDC), IndexedDB storage,
- * Floating Rest Timer, Guided Cycling Interval Timer, and Two-Way Coach Sync.
+ * Streamlined Diet: Upload/Snap Photo OR Type Meal -> Gemini -> Editable Review -> IndexedDB
  */
 
 import { BASE_PLAN, dayKeyToIndex, getDayByKey, indexToDayKey } from './plan.js';
@@ -23,13 +22,10 @@ import {
   validateAndPreviewPatch,
 } from './sync.js';
 import {
-  computeMacrosFromUSDA,
-  searchUSDAFoods,
-  sumMealTotals,
-} from './usda.js';
-import {
   compressMealPhoto,
-  analyzePhotoToUsdaMeal,
+  analyzePhotoWithGemini,
+  analyzeTextWithGemini,
+  sumMealTotals,
 } from './nutrition-ai.js';
 
 // ---------- App UI State ----------
@@ -43,29 +39,18 @@ const ui = {
   patchDraftText: '',
   toastTimer: null,
 
-  // Active modal state: null | 'photo_loading' | 'meal_review' | 'usda_search' | 'coach_sync' | 'settings' | 'photo_viewer'
+  // Active modal: null | 'ai_loading' | 'text_meal' | 'meal_review' | 'coach_sync' | 'settings' | 'photo_viewer'
   modal: null,
-  photoStatusText: '',
-  photoPreviewUrl: null,
-  photoError: null,
+  aiStatusText: '',
+  aiPreviewUrl: null,
+  aiSourceText: '',
+  aiError: null,
 
-  // Meal draft for Photo-to-Macro review or editing an existing meal
+  // Text meal input
+  textMealDraft: '',
+
+  // Editable meal draft (from Photo, Text, or Edit)
   mealDraft: null,
-  swapOpenItemId: null,
-  swapQuery: '',
-  swapResults: [],
-  swapLoading: false,
-  swapWarning: null,
-
-  // Manual USDA Search modal state
-  usdaSearchQuery: '',
-  usdaIncludeBranded: false,
-  usdaResults: [],
-  usdaLoading: false,
-  usdaWarning: null,
-  usdaSelectedFood: null,
-  usdaSelectedGrams: 150,
-  usdaAppendToReview: false,
 
   // Photo lightbox
   viewerPhotoUrl: null,
@@ -156,7 +141,7 @@ window.addEventListener('online', () => {
 });
 window.addEventListener('offline', () => {
   updateOnlineBadge();
-  showToast('Offline mode active — workouts & local USDA cache ready');
+  showToast('Offline mode active — workouts cached');
 });
 
 // ---------- Header Sync ----------
@@ -406,7 +391,7 @@ function renderHomeTab() {
           </div>
         </div>
         <button class="pill-cta cobalt" id="home-log-meal-btn" data-action="go-diet" type="button">
-          Log Meal
+          Diet →
         </button>
       </div>
 
@@ -416,13 +401,14 @@ function renderHomeTab() {
         ${buildMacroMiniHTML('Fat', diet.eaten.fat, diet.targets.fat, diet.remaining.fat, diet.pct.fat, 'f')}
       </div>
 
-      <div style="display:flex;gap:8px;">
-        <button class="capture-btn primary" style="flex:1;height:40px;" data-action="snap-photo" type="button">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <button class="capture-btn primary" style="height:40px;" data-action="snap-photo" type="button">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
-          <span>Snap Meal Photo</span>
+          <span>Snap Photo</span>
         </button>
-        <button class="capture-btn secondary" style="height:40px;padding:0 12px;" data-action="open-usda-search" type="button">
-          Search USDA
+        <button class="capture-btn emerald-soft" style="height:40px;" data-action="open-text-meal" type="button">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
+          <span>Type Meal</span>
         </button>
       </div>
     </section>
@@ -608,7 +594,7 @@ function renderIntervalPlayerInPlace(ts) {
   mount.innerHTML = buildIntervalPlayerHTML(day, ts);
 }
 
-// ---------- TAB 2: EXERCISE (Today Check-Off + 12-Week Plan Switcher) ----------
+// ---------- TAB 2: EXERCISE (Workout Check-Off + 12-Week Plan Switcher) ----------
 function renderExerciseTab() {
   const switcherHTML = `
     <div class="segmented-tabs" role="tablist" aria-label="Exercise View">
@@ -916,7 +902,7 @@ function renderExercisePlanView(switcherHTML) {
   `;
 }
 
-// ---------- TAB 3: DIET (Cut Tracker + Photo-to-Macro + Chronological Log) ----------
+// ---------- TAB 3: DIET (Photo OR Text -> Gemini) ----------
 function renderDietTab() {
   const date = store.state.selectedDietDate || todayISO();
   const isToday = date === todayISO();
@@ -990,7 +976,7 @@ function renderDietTab() {
       </div>
     </section>
 
-    <!-- 3-Way Quick Log Bar (Camera / Gallery / Manual USDA) -->
+    <!-- Simple Log Bar: Snap Photo | Gallery | Type Meal -->
     <div class="diet-action-bar">
       <button class="capture-btn primary" id="diet-snap-photo-btn" data-action="snap-photo" type="button">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
@@ -1000,9 +986,9 @@ function renderDietTab() {
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>
         <span>Gallery</span>
       </button>
-      <button class="capture-btn emerald-soft" id="diet-search-usda-btn" data-action="open-usda-search" type="button">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-        <span>USDA</span>
+      <button class="capture-btn emerald-soft" id="diet-type-meal-btn" data-action="open-text-meal" type="button">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
+        <span>Type Meal</span>
       </button>
     </div>
 
@@ -1012,7 +998,7 @@ function renderDietTab() {
       <div class="card card-tight" style="background:var(--cobalt-soft);border-color:var(--cobalt-border);">
         <div class="row-between">
           <div class="small" style="color:var(--ink-1);">
-            <strong>Photo-to-Macro Setup:</strong> Add your Gemini API key in Settings to snap photos (Vision identifies foods/grams → USDA FDC computes exact macros). Manual USDA search works right now!
+            <strong>Quick Setup:</strong> Paste your Gemini API key in Settings to analyze meal photos or typed descriptions automatically.
           </div>
           <button class="pill-cta solid-cobalt" data-action="open-settings-modal" type="button">Setup</button>
         </div>
@@ -1024,7 +1010,7 @@ function renderDietTab() {
     <!-- Chronological Meal Log -->
     <div class="row-between" style="margin-top:2px;">
       <div class="section-label" style="margin:0;">Meals Logged (${meals.length})</div>
-      <span class="small muted">USDA FoodData Central · IndexedDB</span>
+      <span class="small muted">Gemini AI · IndexedDB</span>
     </div>
 
     ${
@@ -1033,9 +1019,12 @@ function renderDietTab() {
       <section class="card" style="text-align:center;padding:24px 16px;">
         <div style="font-size:15px;font-weight:700;margin-bottom:4px;">No meals logged for ${isToday ? 'today' : formatDateShort(date)}</div>
         <p class="small muted" style="margin:0 0 14px;">
-          Snap a meal photo or search USDA FoodData Central to calculate exact per-100g macros.
+          Upload a meal photo or type a quick message describing what you ate.
         </p>
-        <button class="secondary-btn" data-action="open-usda-search" type="button">Search USDA Foods</button>
+        <div style="display:flex;gap:8px;justify-content:center;">
+          <button class="secondary-btn" data-action="pick-gallery" type="button">Upload Photo</button>
+          <button class="secondary-btn" data-action="open-text-meal" type="button">Type Meal</button>
+        </div>
       </section>
     `
         : `
@@ -1050,7 +1039,7 @@ function renderDietTab() {
                     photo?.thumbDataUrl
                       ? `<img class="meal-thumb" src="${photo.thumbDataUrl}" alt="${esc(m.mealName)}" data-view-photo="${esc(m.photoId)}" data-photo-title="${esc(m.mealName)}" />`
                       : `<div class="meal-thumb-placeholder" aria-hidden="true">
-                           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 3v18"></path><path d="M7 3v5a4 4 0 0 0 8 0V3"></path><path d="M19 3v7a2 2 0 0 1-2 2h-1"></path><path d="M19 12v9"></path></svg>
+                           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
                          </div>`
                   }
                   <div class="meal-info">
@@ -1073,10 +1062,9 @@ function renderDietTab() {
                       (it) => `
                     <div class="meal-item-line">
                       <div class="meal-item-name">
-                        <span>${esc(it.name)} <strong class="mono">(${it.grams}g)</strong></span>
-                        <span class="meal-item-usda">USDA: ${esc(it.usda?.description || '')}</span>
+                        <span>${esc(it.name)}${it.portion ? ` <span class="muted" style="font-weight:500;">(${esc(it.portion)})</span>` : ''}</span>
                       </div>
-                      <div class="meal-item-right">${it.macros.kcal} kcal · ${it.macros.protein}P</div>
+                      <div class="meal-item-right">${it.kcal} kcal · ${it.protein}P</div>
                     </div>
                   `
                     )
@@ -1084,7 +1072,7 @@ function renderDietTab() {
                 </div>
 
                 <div class="meal-footer-actions">
-                  <span class="small muted">${m.source === 'photo' ? 'Photo → USDA' : 'USDA Manual'} · ${(m.items || []).length} item${(m.items || []).length === 1 ? '' : 's'}</span>
+                  <span class="small muted">${m.source === 'photo' ? 'Photo → Gemini' : m.source === 'manual' ? 'Manual Entry' : 'Text → Gemini'} · ${(m.items || []).length} item${(m.items || []).length === 1 ? '' : 's'}</span>
                   <div style="display:flex;gap:4px;">
                     <button class="text-action-btn" data-edit-meal="${esc(m.id)}" type="button">Edit</button>
                     <button class="text-action-btn danger" data-delete-meal="${esc(m.id)}" type="button">Delete</button>
@@ -1100,40 +1088,75 @@ function renderDietTab() {
   `;
 }
 
-// ---------- MODALS: Photo Loading, Meal Review/Swap, USDA Search, Coach Sync, Settings ----------
+// ---------- MODALS: Type Meal, AI Loading, Editable Review, Coach Sync, Settings ----------
 function renderModal() {
   if (!ui.modal) {
     modalRoot.innerHTML = '';
     return;
   }
 
-  if (ui.modal === 'photo_loading') {
+  if (ui.modal === 'text_meal') {
     modalRoot.innerHTML = `
       <div class="modal-backdrop">
         <div class="modal-sheet">
           <div class="modal-header">
-            <h2 class="modal-title">Photo → USDA Pipeline</h2>
+            <h2 class="modal-title">Describe What You Ate</h2>
             <button class="text-action-btn" data-modal-action="close" type="button">Cancel</button>
           </div>
           <div class="modal-body">
-            ${ui.photoPreviewUrl ? `<img class="review-photo-banner" src="${ui.photoPreviewUrl}" alt="Meal preview" />` : ''}
+            <p class="small muted" style="margin:0;">
+              Type your meal naturally (portions, brand, or rough amounts). Gemini will break it into itemized calories &amp; macros you can tweak before saving.
+            </p>
+            <textarea
+              id="text-meal-input"
+              class="meal-text-textarea"
+              placeholder="e.g. 6 oz grilled chicken breast, 1 cup cooked jasmine rice, steamed broccoli with 1 tsp olive oil"
+            >${esc(ui.textMealDraft)}</textarea>
+            <button class="primary-btn cobalt-btn" id="analyze-text-meal-btn" data-action="analyze-text-meal" type="button">
+              Analyze with Gemini
+            </button>
+            <button class="secondary-btn" id="manual-blank-meal-btn" data-action="open-blank-manual-meal" type="button" style="width:100%;">
+              Or Enter Macros Manually
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (ui.modal === 'ai_loading') {
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="modal-sheet">
+          <div class="modal-header">
+            <h2 class="modal-title">Analyzing with Gemini</h2>
+            <button class="text-action-btn" data-modal-action="close" type="button">Cancel</button>
+          </div>
+          <div class="modal-body">
+            ${ui.aiPreviewUrl ? `<img class="review-photo-banner" src="${ui.aiPreviewUrl}" alt="Meal preview" />` : ''}
             ${
-              ui.photoError
+              ui.aiSourceText && !ui.aiPreviewUrl
+                ? `<div class="card card-tight" style="font-size:13.5px;color:var(--ink-2);">“${esc(ui.aiSourceText)}”</div>`
+                : ''
+            }
+            ${
+              ui.aiError
                 ? `
               <div class="preview-box error">
-                <div style="font-weight:700;">Could not analyze photo</div>
-                <div class="small">${esc(ui.photoError)}</div>
+                <div style="font-weight:700;">Could not analyze meal</div>
+                <div class="small">${esc(ui.aiError)}</div>
                 <div style="display:flex;gap:8px;margin-top:6px;">
-                  <button class="secondary-btn" data-action="open-settings-modal" type="button">Check API Key</button>
-                  <button class="primary-btn cobalt-btn" style="height:42px;" data-action="open-usda-search" type="button">Log via USDA Search</button>
+                  <button class="secondary-btn" data-action="open-settings-modal" type="button">API Key</button>
+                  <button class="primary-btn cobalt-btn" style="height:42px;" data-action="open-blank-manual-meal" type="button">Enter Manually</button>
                 </div>
               </div>
             `
                 : `
               <div class="loading-box">
                 <div class="spinner"></div>
-                <div style="font-weight:700;font-size:14.5px;">${esc(ui.photoStatusText)}</div>
-                <div class="small muted">Vision identifies items &amp; grams only · Exact calories &amp; macros computed mathematically from USDA FoodData Central.</div>
+                <div style="font-weight:700;font-size:14.5px;">${esc(ui.aiStatusText)}</div>
+                <div class="small muted">Sending directly from your device to Gemini API…</div>
               </div>
             `
             }
@@ -1146,11 +1169,6 @@ function renderModal() {
 
   if (ui.modal === 'meal_review' && ui.mealDraft) {
     renderMealReviewModal();
-    return;
-  }
-
-  if (ui.modal === 'usda_search') {
-    renderUsdaSearchModal();
     return;
   }
 
@@ -1190,7 +1208,7 @@ function renderMealReviewModal() {
     <div class="modal-backdrop">
       <div class="modal-sheet">
         <div class="modal-header">
-          <h2 class="modal-title">${draft.id ? 'Edit Meal (USDA)' : 'Review Meal · USDA Exact'}</h2>
+          <h2 class="modal-title">${draft.id ? 'Edit Meal' : 'Review & Save Meal'}</h2>
           <button class="text-action-btn" data-modal-action="close" type="button">Cancel</button>
         </div>
 
@@ -1216,102 +1234,66 @@ function renderMealReviewModal() {
           </div>
 
           ${
-            draft.warnings?.length
-              ? `<div class="taper-banner">${esc(draft.warnings.join(' '))}</div>`
-              : ''
-          }
-
-          ${
             draft.items.length === 0
               ? `<div class="card card-tight" style="text-align:center;">
-                   <div class="small muted">No items yet — tap below to add from USDA FoodData Central.</div>
+                   <div class="small muted">No items yet — tap "+ Add Item" below.</div>
                  </div>`
               : draft.items
-                  .map((it) => {
-                    const isSwapOpen = ui.swapOpenItemId === it.id;
-                    const p100 = it.usda?.per100g || { kcal: 0, protein: 0, carbs: 0, fat: 0 };
-                    return `
-                      <div class="review-item-card" data-review-item="${esc(it.id)}">
-                        <div class="row-between">
-                          <div style="display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap;">
-                            <strong style="font-size:14px;">${esc(it.name)}</strong>
-                            ${it.confidence ? `<span class="conf-pill ${esc(it.confidence)}">${esc(it.confidence)}</span>` : ''}
-                          </div>
-                          <button class="text-action-btn danger" data-remove-review-item="${esc(it.id)}" type="button">Remove</button>
-                        </div>
+                  .map(
+                    (it) => `
+                <div class="review-item-card" data-review-item="${esc(it.id)}">
+                  <div class="row-between">
+                    <div style="display:flex;align-items:center;gap:6px;flex:1;min-width:0;">
+                      <input
+                        class="field-input"
+                        style="height:34px;font-size:13.5px;font-weight:700;"
+                        type="text"
+                        value="${esc(it.name)}"
+                        placeholder="Food item"
+                        data-item-field="name"
+                        data-item-id="${esc(it.id)}"
+                      />
+                      ${it.confidence ? `<span class="conf-pill ${esc(it.confidence)}">${esc(it.confidence)}</span>` : ''}
+                    </div>
+                    <button class="text-action-btn danger" data-remove-review-item="${esc(it.id)}" type="button">✕</button>
+                  </div>
 
-                        ${it.portionNote ? `<div class="small muted" style="font-size:11.5px;">Visual cue: ${esc(it.portionNote)}</div>` : ''}
+                  <input
+                    class="field-input"
+                    style="height:32px;font-size:12.5px;color:var(--ink-2);"
+                    type="text"
+                    value="${esc(it.portion)}"
+                    placeholder="Portion (e.g. 6 oz, 1 cup)"
+                    data-item-field="portion"
+                    data-item-id="${esc(it.id)}"
+                  />
 
-                        <div class="usda-match-box">
-                          <div class="row-between" style="align-items:flex-start;">
-                            <div style="min-width:0;">
-                              <div class="usda-match-title">${esc(it.usda?.description || 'Unmatched')}</div>
-                              <div class="usda-match-meta mono">
-                                ${esc(it.usda?.dataType || 'USDA')}${it.usda?.fdcId ? ` #${it.usda.fdcId}` : ''} · /100g: ${p100.kcal} kcal · ${p100.protein}P · ${p100.carbs}C · ${p100.fat}F
-                              </div>
-                            </div>
-                            <button class="text-action-btn" style="color:var(--cobalt);" data-toggle-swap="${esc(it.id)}" type="button">
-                              ${isSwapOpen ? 'Done' : 'Swap'}
-                            </button>
-                          </div>
-                        </div>
-
-                        <div class="gram-stepper-row">
-                          <div class="gram-stepper">
-                            <button class="gram-step-btn" data-gram-delta="${esc(it.id)}" data-delta="-25" type="button">-25g</button>
-                            <input
-                              class="gram-input"
-                              type="number"
-                              inputmode="numeric"
-                              min="1"
-                              value="${it.grams}"
-                              data-gram-input="${esc(it.id)}"
-                              aria-label="Grams for ${esc(it.name)}"
-                            />
-                            <button class="gram-step-btn" data-gram-delta="${esc(it.id)}" data-delta="25" type="button">+25g</button>
-                          </div>
-                          <div class="mono" style="font-size:12px;font-weight:700;text-align:right;" id="item-macros-${esc(it.id)}">
-                            ${it.macros.kcal} kcal<br/>
-                            <span style="color:var(--accent);">${it.macros.protein}P</span> · <span style="color:var(--cobalt);">${it.macros.carbs}C</span> · <span style="color:var(--macro-f);">${it.macros.fat}F</span>
-                          </div>
-                        </div>
-
-                        ${
-                          isSwapOpen
-                            ? `
-                          <div class="swap-panel">
-                            <div style="display:flex;gap:6px;">
-                              <input id="swap-search-input" class="field-input" style="height:36px;font-size:13px;" type="text" placeholder="Search USDA FoodData Central..." value="${esc(ui.swapQuery)}" />
-                              <button class="secondary-btn" style="height:36px;padding:0 12px;" data-action="run-swap-search" type="button">Search</button>
-                            </div>
-                            ${ui.swapLoading ? `<div class="small muted">Searching USDA FDC…</div>` : ''}
-                            ${ui.swapWarning ? `<div class="small" style="color:var(--pcl-amber-ink);">${esc(ui.swapWarning)}</div>` : ''}
-                            <div style="display:flex;flex-direction:column;gap:5px;max-height:200px;overflow-y:auto;">
-                              ${(ui.swapResults.length > 0 ? ui.swapResults : it.alternatives || [])
-                                .map(
-                                  (cand, cIdx) => `
-                                <button class="usda-result-btn ${cand.fdcId && cand.fdcId === it.usda?.fdcId ? 'active' : ''}" data-pick-swap-idx="${cIdx}" data-swap-item-id="${esc(it.id)}" type="button">
-                                  <div style="font-size:12.5px;font-weight:700;line-height:1.3;">${esc(cand.description)}</div>
-                                  <div class="small mono muted" style="font-size:11px;margin-top:2px;">
-                                    ${esc(cand.dataType)} · /100g: ${cand.per100g.kcal} kcal · ${cand.per100g.protein}P · ${cand.per100g.carbs}C · ${cand.per100g.fat}F
-                                  </div>
-                                </button>
-                              `
-                                )
-                                .join('')}
-                            </div>
-                          </div>
-                        `
-                            : ''
-                        }
-                      </div>
-                    `;
-                  })
+                  <div class="macro-edit-grid">
+                    <div class="macro-edit-cell">
+                      <label>kcal</label>
+                      <input class="macro-mini-input" type="number" inputmode="numeric" min="0" value="${it.kcal}" data-item-field="kcal" data-item-id="${esc(it.id)}" />
+                    </div>
+                    <div class="macro-edit-cell">
+                      <label style="color:var(--accent);">Pro (g)</label>
+                      <input class="macro-mini-input" type="number" inputmode="decimal" step="0.5" min="0" value="${it.protein}" data-item-field="protein" data-item-id="${esc(it.id)}" />
+                    </div>
+                    <div class="macro-edit-cell">
+                      <label style="color:var(--cobalt);">Carb (g)</label>
+                      <input class="macro-mini-input" type="number" inputmode="decimal" step="0.5" min="0" value="${it.carbs}" data-item-field="carbs" data-item-id="${esc(it.id)}" />
+                    </div>
+                    <div class="macro-edit-cell">
+                      <label style="color:var(--macro-f);">Fat (g)</label>
+                      <input class="macro-mini-input" type="number" inputmode="decimal" step="0.5" min="0" value="${it.fat}" data-item-field="fat" data-item-id="${esc(it.id)}" />
+                    </div>
+                  </div>
+                </div>
+              `
+                  )
                   .join('')
           }
 
-          <button class="secondary-btn" style="width:100%;" data-action="add-usda-to-review" type="button">
-            + Add Another USDA Food Item
+          <button class="secondary-btn" style="width:100%;" data-action="add-blank-item" type="button">
+            + Add Item
           </button>
         </div>
 
@@ -1319,119 +1301,6 @@ function renderMealReviewModal() {
           <button class="primary-btn" id="save-reviewed-meal-btn" data-action="save-meal-draft" type="button" ${draft.items.length === 0 ? 'disabled' : ''}>
             Save Meal (${totals.kcal} kcal · ${totals.protein}g P)
           </button>
-        </div>
-      </div>
-    </div>
-  `;
-}
-
-function renderUsdaSearchModal() {
-  const recent = store.getRecentUsdaFoods(8);
-  const sel = ui.usdaSelectedFood;
-  const selMacros = sel ? computeMacrosFromUSDA(sel.per100g, ui.usdaSelectedGrams) : null;
-
-  modalRoot.innerHTML = `
-    <div class="modal-backdrop">
-      <div class="modal-sheet">
-        <div class="modal-header">
-          <h2 class="modal-title">${ui.usdaAppendToReview ? 'Add USDA Food to Meal' : 'USDA FoodData Central Search'}</h2>
-          <button class="text-action-btn" data-modal-action="close-usda" type="button">${ui.usdaAppendToReview ? 'Back' : 'Close'}</button>
-        </div>
-
-        <div class="modal-body">
-          <div style="display:flex;gap:7px;">
-            <input id="usda-manual-input" class="field-input" type="search" placeholder="e.g. grilled chicken breast, jasmine rice, greek yogurt..." value="${esc(ui.usdaSearchQuery)}" />
-            <button class="primary-btn cobalt-btn" id="usda-manual-search-btn" style="width:auto;padding:0 16px;height:40px;" data-action="run-usda-search" type="button">Search</button>
-          </div>
-
-          <div class="row-between">
-            <span class="small muted">Foundation · SR Legacy · Survey (FNDDS)</span>
-            <label class="small" style="display:flex;align-items:center;gap:5px;cursor:pointer;">
-              <input id="usda-branded-toggle" type="checkbox" ${ui.usdaIncludeBranded ? 'checked' : ''} />
-              <span>Include Branded</span>
-            </label>
-          </div>
-
-          ${
-            sel
-              ? `
-            <div class="card card-tight" style="border-color:var(--cobalt-border);background:var(--cobalt-soft);">
-              <div class="section-label" style="color:var(--cobalt);margin-bottom:3px;">Selected USDA Food</div>
-              <div style="font-weight:700;font-size:13.5px;margin-bottom:4px;">${esc(sel.description)}</div>
-              <div class="small mono muted" style="margin-bottom:10px;">
-                ${esc(sel.dataType)}${sel.fdcId ? ` #${sel.fdcId}` : ''} · /100g: ${sel.per100g.kcal} kcal · ${sel.per100g.protein}P · ${sel.per100g.carbs}C · ${sel.per100g.fat}F
-              </div>
-
-              <div class="gram-stepper-row" style="margin-bottom:10px;">
-                <div class="gram-stepper">
-                  ${[50, 100, 150, 200]
-                    .map(
-                      (g) =>
-                        `<button class="gram-step-btn" data-usda-gram-preset="${g}" type="button">${g}g</button>`
-                    )
-                    .join('')}
-                </div>
-                <div style="display:flex;align-items:center;gap:4px;">
-                  <input id="usda-selected-grams" class="gram-input" type="number" inputmode="numeric" min="1" value="${ui.usdaSelectedGrams}" />
-                  <span class="small mono">g</span>
-                </div>
-              </div>
-
-              <div class="row-between" style="margin-bottom:10px;">
-                <span class="mono" style="font-weight:700;font-size:13.5px;" id="usda-selected-preview">
-                  ${selMacros.kcal} kcal · ${selMacros.protein}g P · ${selMacros.carbs}g C · ${selMacros.fat}g F
-                </span>
-              </div>
-
-              <button class="primary-btn" id="confirm-usda-add-btn" data-action="confirm-usda-food" type="button" style="height:42px;">
-                ${ui.usdaAppendToReview ? 'Add to Current Meal' : 'Add & Review Meal'}
-              </button>
-            </div>
-          `
-              : ''
-          }
-
-          ${ui.usdaLoading ? `<div class="loading-box" style="padding:18px;"><div class="spinner"></div><div class="small muted">Querying USDA FoodData Central…</div></div>` : ''}
-          ${ui.usdaWarning ? `<div class="taper-banner">${esc(ui.usdaWarning)}</div>` : ''}
-
-          ${
-            !ui.usdaLoading && ui.usdaResults.length > 0
-              ? `
-            <div style="display:flex;flex-direction:column;gap:6px;">
-              ${ui.usdaResults
-                .map(
-                  (f, idx) => `
-                <button class="usda-result-btn ${sel && sel.fdcId === f.fdcId && sel.description === f.description ? 'active' : ''}" data-select-usda-idx="${idx}" type="button">
-                  <div style="font-size:13px;font-weight:700;line-height:1.3;">${esc(f.description)}</div>
-                  <div class="small mono muted" style="font-size:11px;margin-top:2px;">
-                    ${esc(f.dataType)}${f.fdcId ? ` #${f.fdcId}` : ''} · /100g: ${f.per100g.kcal} kcal · ${f.per100g.protein}P · ${f.per100g.carbs}C · ${f.per100g.fat}F
-                  </div>
-                </button>
-              `
-                )
-                .join('')}
-            </div>
-          `
-              : ''
-          }
-
-          ${
-            !ui.usdaLoading && ui.usdaResults.length === 0 && recent.length > 0
-              ? `
-            <div>
-              <div class="section-label">Recently Logged USDA Foods</div>
-              <div class="recent-chips">
-                ${recent
-                  .map(
-                    (rf, idx) =>
-                      `<button class="recent-food-chip" data-select-recent-idx="${idx}" type="button">${esc(rf.description.split(',')[0])} (${rf.lastGrams}g)</button>`
-                  )
-                  .join('')}
-              </div>
-            </div>
-          `
-              : ''
-          }
         </div>
       </div>
     </div>
@@ -1457,7 +1326,7 @@ function renderCoachSyncModal() {
           <section class="card card-tight">
             <div class="section-label">1 · Export Progress Snapshot</div>
             <p class="small muted" style="margin:0 0 10px;">
-              Bundles training (${stats.completedDays}/84, ${stats.totalMilesLogged} mi), latest lift lbs, PCL knee trend (${knee.todayStatus.label}), and 7-day calorie &amp; protein cut adherence (${adherence.daysLogged}d logged${adherence.avgKcal != null ? ` · avg ${adherence.avgKcal} kcal / ${adherence.avgProteinG}g P` : ''}).
+              Bundles training (${stats.completedDays}/84, ${stats.totalMilesLogged} mi), latest lift lbs, PCL knee trend (${knee.todayStatus.label}), and 7-day calorie &amp; protein adherence (${adherence.daysLogged}d logged${adherence.avgKcal != null ? ` · avg ${adherence.avgKcal} kcal / ${adherence.avgProteinG}g P` : ''}). Never includes your API key.
             </p>
             <div class="sync-actions">
               <button class="primary-btn" id="copy-snapshot-btn" data-action="copy-snapshot" type="button" style="height:42px;">
@@ -1597,27 +1466,21 @@ function renderSettingsModal() {
 
         <div class="modal-body">
           <section class="card card-tight">
-            <div class="section-label">Photo-to-Macro API Keys (Stored Locally Only)</div>
+            <div class="section-label">Gemini AI Meal Logging (Stored Locally Only)</div>
             <div style="display:flex;flex-direction:column;gap:10px;">
               <div>
-                <label class="field-label" for="set-gemini-key">Gemini API Key (Food &amp; Gram ID only)</label>
+                <label class="field-label" for="set-gemini-key">Gemini API Key</label>
                 <input id="set-gemini-key" class="field-input mono" type="password" autocomplete="off" placeholder="AIza..." value="${esc(keys.geminiApiKey)}" />
               </div>
-              <div class="settings-grid">
-                <div>
-                  <label class="field-label" for="set-gemini-model">Gemini Vision Model</label>
-                  <select id="set-gemini-model" class="field-input" style="font-size:12.5px;padding:0 8px;">
-                    <option value="gemini-2.5-flash" ${keys.geminiModel === 'gemini-2.5-flash' ? 'selected' : ''}>gemini-2.5-flash</option>
-                    <option value="gemini-2.0-flash" ${keys.geminiModel === 'gemini-2.0-flash' ? 'selected' : ''}>gemini-2.0-flash</option>
-                  </select>
-                </div>
-                <div>
-                  <label class="field-label" for="set-usda-key">USDA FDC Key (Optional)</label>
-                  <input id="set-usda-key" class="field-input mono" type="password" autocomplete="off" placeholder="DEMO_KEY" value="${esc(keys.usdaApiKey)}" />
-                </div>
+              <div>
+                <label class="field-label" for="set-gemini-model">Gemini Model</label>
+                <select id="set-gemini-model" class="field-input">
+                  <option value="gemini-2.5-flash" ${keys.geminiModel === 'gemini-2.5-flash' ? 'selected' : ''}>gemini-2.5-flash (Recommended)</option>
+                  <option value="gemini-2.0-flash" ${keys.geminiModel === 'gemini-2.0-flash' ? 'selected' : ''}>gemini-2.0-flash</option>
+                </select>
               </div>
               <div class="small muted">
-                Keys stay strictly on your device. USDA defaults to <span class="mono">DEMO_KEY</span>; get a free high-limit key at <a href="https://fdc.nal.usda.gov/api-key-signup/" target="_blank" rel="noopener" style="color:var(--cobalt);">fdc.nal.usda.gov</a>.
+                Get a free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:var(--cobalt);font-weight:600;">aistudio.google.com/apikey</a>. Saved strictly on this device, sent via <span class="mono">x-goog-api-key</span> header, and excluded from Coach Sync exports.
               </div>
             </div>
           </section>
@@ -1700,49 +1563,82 @@ function renderSettingsModal() {
   `;
 }
 
-// ---------- Photo Capture & Two-Step Analysis Handler ----------
+// ---------- Photo & Text Analysis Handlers ----------
 async function handleSelectedPhotoFile(file) {
   if (!file) return;
-  ui.modal = 'photo_loading';
-  ui.photoError = null;
-  ui.photoPreviewUrl = null;
-  ui.photoStatusText = 'Compressing meal photo…';
+  ui.modal = 'ai_loading';
+  ui.aiError = null;
+  ui.aiPreviewUrl = null;
+  ui.aiSourceText = '';
+  ui.aiStatusText = 'Compressing meal photo…';
   renderModal();
 
   try {
     const compressed = await compressMealPhoto(file);
-    ui.photoPreviewUrl = compressed.fullDataUrl;
+    ui.aiPreviewUrl = compressed.fullDataUrl;
+    ui.aiStatusText = 'Analyzing meal photo with Gemini…';
     renderModal();
 
-    const analysis = await analyzePhotoToUsdaMeal(
-      compressed,
-      {
-        geminiApiKey: store.state.apiKeys.geminiApiKey,
-        geminiModel: store.state.apiKeys.geminiModel,
-        usdaApiKey: store.state.apiKeys.usdaApiKey,
-      },
-      (statusMsg) => {
-        ui.photoStatusText = statusMsg;
-        renderModal();
-      }
-    );
+    const result = await analyzePhotoWithGemini(compressed, {
+      apiKey: store.state.apiKeys.geminiApiKey,
+      model: store.state.apiKeys.geminiModel,
+    });
 
     ui.mealDraft = {
       id: null,
       date: store.state.selectedDietDate || todayISO(),
       time: nowHHMM(),
-      mealName: analysis.mealName,
+      mealName: result.mealName,
       source: 'photo',
+      sourceText: '',
       photoId: null,
       photoRecord: compressed,
-      items: analysis.items,
-      warnings: analysis.warnings,
+      items: result.items,
     };
-    ui.swapOpenItemId = null;
     ui.modal = 'meal_review';
     renderModal();
   } catch (err) {
-    ui.photoError = err?.message || 'Unexpected error analyzing meal photo.';
+    ui.aiError = err?.message || 'Unexpected error analyzing meal photo.';
+    renderModal();
+  }
+}
+
+async function handleTextMealSubmit() {
+  const text = ui.textMealDraft.trim();
+  if (!text) {
+    showToast('Type what you ate first');
+    return;
+  }
+
+  ui.modal = 'ai_loading';
+  ui.aiError = null;
+  ui.aiPreviewUrl = null;
+  ui.aiSourceText = text;
+  ui.aiStatusText = 'Estimating calories & macros with Gemini…';
+  renderModal();
+
+  try {
+    const result = await analyzeTextWithGemini(text, {
+      apiKey: store.state.apiKeys.geminiApiKey,
+      model: store.state.apiKeys.geminiModel,
+    });
+
+    ui.mealDraft = {
+      id: null,
+      date: store.state.selectedDietDate || todayISO(),
+      time: nowHHMM(),
+      mealName: result.mealName,
+      source: 'text',
+      sourceText: text,
+      photoId: null,
+      photoRecord: null,
+      items: result.items,
+    };
+    ui.textMealDraft = '';
+    ui.modal = 'meal_review';
+    renderModal();
+  } catch (err) {
+    ui.aiError = err?.message || 'Unexpected error analyzing meal description.';
     renderModal();
   }
 }
@@ -1758,47 +1654,6 @@ galleryInput.addEventListener('change', (e) => {
   e.target.value = '';
   handleSelectedPhotoFile(file);
 });
-
-// ---------- USDA Live Search Helpers ----------
-async function runManualUsdaSearch() {
-  const q = ui.usdaSearchQuery.trim();
-  if (!q) return;
-  ui.usdaLoading = true;
-  ui.usdaWarning = null;
-  renderModal();
-
-  const res = await searchUSDAFoods(q, {
-    apiKey: store.state.apiKeys.usdaApiKey,
-    includeBranded: ui.usdaIncludeBranded,
-    pageSize: 12,
-  });
-
-  ui.usdaLoading = false;
-  ui.usdaResults = res.results;
-  ui.usdaWarning = res.warning;
-  if (res.results.length === 0 && !res.warning) {
-    ui.usdaWarning = 'No USDA matches found. Try simpler food terms (e.g. "chicken breast cooked").';
-  }
-  renderModal();
-}
-
-async function runSwapUsdaSearch() {
-  const q = ui.swapQuery.trim();
-  if (!q) return;
-  ui.swapLoading = true;
-  ui.swapWarning = null;
-  renderModal();
-
-  const res = await searchUSDAFoods(q, {
-    apiKey: store.state.apiKeys.usdaApiKey,
-    includeBranded: false,
-    pageSize: 8,
-  });
-  ui.swapLoading = false;
-  ui.swapResults = res.results;
-  ui.swapWarning = res.warning;
-  renderModal();
-}
 
 // ---------- Main Render Dispatcher ----------
 function renderApp() {
@@ -1843,7 +1698,7 @@ document.getElementById('header-settings-btn').addEventListener('click', () => {
   renderModal();
 });
 
-// ---------- Shared Action Dispatcher (Main + Modals) ----------
+// ---------- Shared Coach Snapshot Helpers ----------
 async function copyCoachSnapshot() {
   const snap = buildCoachSnapshot(store.state, store.getPlan(), {
     getProgressStats: () => store.getProgressStats(),
@@ -1886,9 +1741,8 @@ function downloadCoachSnapshot() {
   showToast('Snapshot JSON downloaded');
 }
 
-// Main Content Click Delegation
+// ---------- Main Content Click Delegation ----------
 mainEl.addEventListener('click', async (e) => {
-  // Exercise sub-view toggle (Workout | 12-Week Plan)
   const exViewBtn = e.target.closest('[data-ex-view]');
   if (exViewBtn) {
     ui.exerciseView = exViewBtn.dataset.exView;
@@ -1899,7 +1753,6 @@ mainEl.addEventListener('click', async (e) => {
     return;
   }
 
-  // Strength Set Check-off
   const toggleSetBtn = e.target.closest('[data-toggle-set]');
   if (toggleSetBtn) {
     const exId = toggleSetBtn.dataset.toggleSet;
@@ -1923,14 +1776,12 @@ mainEl.addEventListener('click', async (e) => {
     return;
   }
 
-  // Manual Rest Trigger
   const restBtn = e.target.closest('[data-start-rest]');
   if (restBtn) {
     restTimer.start(Number(restBtn.dataset.startRest) || 90, restBtn.dataset.restLabel || 'Rest');
     return;
   }
 
-  // Cycling Interval Controls
   const intervalJump = e.target.closest('[data-interval-jump]');
   if (intervalJump) {
     intervalTimer.jumpToBlock(Number(intervalJump.dataset.intervalJump), true);
@@ -1957,7 +1808,6 @@ mainEl.addEventListener('click', async (e) => {
     return;
   }
 
-  // PCL Knee Selectors
   const painBtn = e.target.closest('[data-knee-pain]');
   if (painBtn) {
     ui.kneeDraftPain = Number(painBtn.dataset.kneePain);
@@ -1971,7 +1821,6 @@ mainEl.addEventListener('click', async (e) => {
     return;
   }
 
-  // Plan Week / Day selection
   const weekChip = e.target.closest('[data-select-week]');
   if (weekChip) {
     ui.planSelectedWeek = Number(weekChip.dataset.selectWeek);
@@ -1987,7 +1836,6 @@ mainEl.addEventListener('click', async (e) => {
     return;
   }
 
-  // Diet meal edit / delete / view photo
   const viewPhoto = e.target.closest('[data-view-photo]');
   if (viewPhoto) {
     const photoRec = store.getPhoto(viewPhoto.dataset.viewPhoto);
@@ -2005,7 +1853,6 @@ mainEl.addEventListener('click', async (e) => {
     const meal = store.getMealById(editMealBtn.dataset.editMeal);
     if (meal) {
       ui.mealDraft = JSON.parse(JSON.stringify(meal));
-      ui.swapOpenItemId = null;
       ui.modal = 'meal_review';
       renderModal();
     }
@@ -2020,7 +1867,6 @@ mainEl.addEventListener('click', async (e) => {
     return;
   }
 
-  // Named Actions
   const actBtn = e.target.closest('[data-action]');
   if (!actBtn) return;
   const action = actBtn.dataset.action;
@@ -2086,13 +1932,10 @@ mainEl.addEventListener('click', async (e) => {
     cameraInput.click();
   } else if (action === 'pick-gallery') {
     galleryInput.click();
-  } else if (action === 'open-usda-search') {
-    ui.usdaAppendToReview = false;
-    ui.usdaSelectedFood = null;
-    ui.usdaSelectedGrams = 150;
-    ui.usdaWarning = null;
-    ui.modal = 'usda_search';
+  } else if (action === 'open-text-meal') {
+    ui.modal = 'text_meal';
     renderModal();
+    setTimeout(() => document.getElementById('text-meal-input')?.focus(), 50);
   } else if (action === 'open-coach-modal') {
     ui.modal = 'coach_sync';
     renderModal();
@@ -2104,7 +1947,7 @@ mainEl.addEventListener('click', async (e) => {
   }
 });
 
-// Main Content Input Delegation (preserves mobile keyboard focus!)
+// Main Content Input Delegation
 mainEl.addEventListener('input', (e) => {
   const setInput = e.target.closest('[data-set-input]');
   if (setInput) {
@@ -2138,19 +1981,11 @@ mainEl.addEventListener('input', (e) => {
 modalRoot.addEventListener('click', async (e) => {
   const closeAct = e.target.closest('[data-modal-action]');
   if (closeAct) {
-    const act = closeAct.dataset.modalAction;
-    if (act === 'close-usda' && ui.usdaAppendToReview) {
-      ui.usdaAppendToReview = false;
-      ui.modal = 'meal_review';
-      renderModal();
-    } else {
-      ui.modal = null;
-      renderModal();
-    }
+    ui.modal = null;
+    renderModal();
     return;
   }
 
-  // Review screen: remove item
   const remItem = e.target.closest('[data-remove-review-item]');
   if (remItem && ui.mealDraft) {
     ui.mealDraft.items = ui.mealDraft.items.filter((i) => i.id !== remItem.dataset.removeReviewItem);
@@ -2158,94 +1993,6 @@ modalRoot.addEventListener('click', async (e) => {
     return;
   }
 
-  // Review screen: gram delta (-25g / +25g)
-  const gramDeltaBtn = e.target.closest('[data-gram-delta]');
-  if (gramDeltaBtn && ui.mealDraft) {
-    const itemId = gramDeltaBtn.dataset.gramDelta;
-    const delta = Number(gramDeltaBtn.dataset.delta);
-    const item = ui.mealDraft.items.find((i) => i.id === itemId);
-    if (item) {
-      item.grams = Math.max(5, Math.round((Number(item.grams) || 0) + delta));
-      item.macros = computeMacrosFromUSDA(item.usda?.per100g, item.grams);
-      renderModal();
-    }
-    return;
-  }
-
-  // Review screen: toggle USDA swap panel
-  const swapToggle = e.target.closest('[data-toggle-swap]');
-  if (swapToggle && ui.mealDraft) {
-    const itemId = swapToggle.dataset.toggleSwap;
-    if (ui.swapOpenItemId === itemId) {
-      ui.swapOpenItemId = null;
-    } else {
-      ui.swapOpenItemId = itemId;
-      const item = ui.mealDraft.items.find((i) => i.id === itemId);
-      ui.swapQuery = item?.usdaQuery || item?.name || '';
-      ui.swapResults = item?.alternatives || [];
-      ui.swapWarning = null;
-    }
-    renderModal();
-    return;
-  }
-
-  // Review screen: pick swapped USDA match
-  const pickSwap = e.target.closest('[data-pick-swap-idx]');
-  if (pickSwap && ui.mealDraft) {
-    const itemId = pickSwap.dataset.swapItemId;
-    const idx = Number(pickSwap.dataset.pickSwapIdx);
-    const item = ui.mealDraft.items.find((i) => i.id === itemId);
-    const pool = ui.swapResults.length > 0 ? ui.swapResults : item?.alternatives || [];
-    const chosen = pool[idx];
-    if (item && chosen) {
-      item.usda = {
-        fdcId: chosen.fdcId,
-        description: chosen.description,
-        dataType: chosen.dataType,
-        per100g: chosen.per100g,
-      };
-      item.macros = computeMacrosFromUSDA(chosen.per100g, item.grams);
-      ui.swapOpenItemId = null;
-      showToast('Swapped USDA match & recalculated macros');
-      renderModal();
-    }
-    return;
-  }
-
-  // Manual USDA Search: select result
-  const selUsda = e.target.closest('[data-select-usda-idx]');
-  if (selUsda) {
-    const chosen = ui.usdaResults[Number(selUsda.dataset.selectUsdaIdx)];
-    if (chosen) {
-      ui.usdaSelectedFood = chosen;
-      ui.usdaSelectedGrams = 150;
-      renderModal();
-    }
-    return;
-  }
-
-  // Manual USDA Search: select recent food
-  const selRecent = e.target.closest('[data-select-recent-idx]');
-  if (selRecent) {
-    const recent = store.getRecentUsdaFoods(8);
-    const chosen = recent[Number(selRecent.dataset.selectRecentIdx)];
-    if (chosen) {
-      ui.usdaSelectedFood = chosen;
-      ui.usdaSelectedGrams = chosen.lastGrams || 150;
-      renderModal();
-    }
-    return;
-  }
-
-  // Manual USDA Search: gram preset
-  const gramPreset = e.target.closest('[data-usda-gram-preset]');
-  if (gramPreset) {
-    ui.usdaSelectedGrams = Number(gramPreset.dataset.usdaGramPreset);
-    renderModal();
-    return;
-  }
-
-  // Coach Sync: revert patch
   const revertBtn = e.target.closest('[data-revert-patch]');
   if (revertBtn) {
     const pid = revertBtn.dataset.revertPatch;
@@ -2255,76 +2002,58 @@ modalRoot.addEventListener('click', async (e) => {
     return;
   }
 
-  // Named Modal Actions
   const actBtn = e.target.closest('[data-action]');
   if (!actBtn) return;
   const action = actBtn.dataset.action;
 
-  if (action === 'run-swap-search') {
-    await runSwapUsdaSearch();
-  } else if (action === 'run-usda-search') {
-    await runManualUsdaSearch();
-  } else if (action === 'add-usda-to-review') {
-    ui.usdaAppendToReview = true;
-    ui.usdaSelectedFood = null;
-    ui.usdaSelectedGrams = 100;
-    ui.usdaSearchQuery = '';
-    ui.usdaResults = [];
-    ui.usdaWarning = null;
-    ui.modal = 'usda_search';
-    renderModal();
-  } else if (action === 'confirm-usda-food' && ui.usdaSelectedFood) {
-    const food = ui.usdaSelectedFood;
-    const grams = Math.max(1, Math.round(Number(ui.usdaSelectedGrams) || 100));
-    const newItem = {
-      id: `item_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      name: food.description.split(',')[0].trim() || food.description,
-      usdaQuery: food.description,
-      grams,
-      confidence: null,
-      portionNote: '',
-      usda: {
-        fdcId: food.fdcId,
-        description: food.description,
-        dataType: food.dataType,
-        per100g: food.per100g,
-      },
-      alternatives: ui.usdaResults.slice(0, 6),
-      macros: computeMacrosFromUSDA(food.per100g, grams),
+  if (action === 'analyze-text-meal') {
+    await handleTextMealSubmit();
+  } else if (action === 'open-blank-manual-meal') {
+    ui.mealDraft = {
+      id: null,
+      date: store.state.selectedDietDate || todayISO(),
+      time: nowHHMM(),
+      mealName: 'Logged Meal',
+      source: 'manual',
+      sourceText: '',
+      photoId: null,
+      photoRecord: null,
+      items: [
+        {
+          id: `item_${Date.now()}`,
+          name: '',
+          portion: '',
+          kcal: 0,
+          protein: 0,
+          carbs: 0,
+          fat: 0,
+          confidence: null,
+        },
+      ],
     };
-
-    if (ui.usdaAppendToReview && ui.mealDraft) {
-      ui.mealDraft.items.push(newItem);
-    } else {
-      ui.mealDraft = {
-        id: null,
-        date: store.state.selectedDietDate || todayISO(),
-        time: nowHHMM(),
-        mealName: newItem.name,
-        source: 'manual',
-        photoId: null,
-        photoRecord: null,
-        items: [newItem],
-        warnings: [],
-      };
-    }
-    ui.usdaAppendToReview = false;
-    ui.usdaSelectedFood = null;
     ui.modal = 'meal_review';
+    renderModal();
+  } else if (action === 'add-blank-item' && ui.mealDraft) {
+    ui.mealDraft.items.push({
+      id: `item_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      name: '',
+      portion: '',
+      kcal: 0,
+      protein: 0,
+      carbs: 0,
+      fat: 0,
+      confidence: null,
+    });
     renderModal();
   } else if (action === 'save-meal-draft' && ui.mealDraft) {
     await store.saveMeal(ui.mealDraft, ui.mealDraft.photoRecord || null);
     ui.modal = null;
     ui.mealDraft = null;
     ui.activeTab = 'diet';
-    showToast('Meal saved to IndexedDB!');
+    showToast('Meal saved!');
     renderApp();
   } else if (action === 'open-settings-modal') {
     ui.modal = 'settings';
-    renderModal();
-  } else if (action === 'open-usda-search') {
-    ui.usdaAppendToReview = false;
-    ui.modal = 'usda_search';
     renderModal();
   } else if (action === 'copy-snapshot') {
     await copyCoachSnapshot();
@@ -2369,7 +2098,6 @@ modalRoot.addEventListener('click', async (e) => {
   } else if (action === 'save-settings') {
     const gKey = document.getElementById('set-gemini-key')?.value?.trim() ?? '';
     const gModel = document.getElementById('set-gemini-model')?.value || 'gemini-2.5-flash';
-    const uKey = document.getElementById('set-usda-key')?.value?.trim() ?? '';
 
     const liftKcal = Math.max(1200, Number(document.getElementById('set-lift-kcal')?.value) || 1900);
     const cycleKcal = Math.max(1400, Number(document.getElementById('set-cycle-kcal')?.value) || 2150);
@@ -2381,7 +2109,7 @@ modalRoot.addEventListener('click', async (e) => {
     const planStart = document.getElementById('plan-start-input')?.value;
     const tourDate = document.getElementById('tour-date-input')?.value;
 
-    store.updateApiKeys({ geminiApiKey: gKey, geminiModel: gModel, usdaApiKey: uKey });
+    store.updateApiKeys({ geminiApiKey: gKey, geminiModel: gModel });
     store.updateDietTargets({
       liftingRestKcal: Math.round(liftKcal),
       hardCyclingKcal: Math.round(cycleKcal),
@@ -2399,8 +2127,13 @@ modalRoot.addEventListener('click', async (e) => {
   }
 });
 
-// Modal Input Delegation (zero focus loss while typing!)
+// Modal Input Delegation (zero keyboard focus loss!)
 modalRoot.addEventListener('input', (e) => {
+  if (e.target.id === 'text-meal-input') {
+    ui.textMealDraft = e.target.value;
+    return;
+  }
+
   if (e.target.id === 'patch-json-input') {
     ui.patchDraftText = e.target.value;
     renderPatchPreviewInPlace();
@@ -2417,38 +2150,17 @@ modalRoot.addEventListener('input', (e) => {
     return;
   }
 
-  if (e.target.id === 'swap-search-input') {
-    ui.swapQuery = e.target.value;
-    return;
-  }
-
-  if (e.target.id === 'usda-manual-input') {
-    ui.usdaSearchQuery = e.target.value;
-    return;
-  }
-
-  if (e.target.id === 'usda-selected-grams' && ui.usdaSelectedFood) {
-    ui.usdaSelectedGrams = Math.max(1, Number(e.target.value) || 1);
-    const m = computeMacrosFromUSDA(ui.usdaSelectedFood.per100g, ui.usdaSelectedGrams);
-    const prevEl = document.getElementById('usda-selected-preview');
-    if (prevEl) {
-      prevEl.textContent = `${m.kcal} kcal · ${m.protein}g P · ${m.carbs}g C · ${m.fat}g F`;
-    }
-    return;
-  }
-
-  const gramInp = e.target.closest('[data-gram-input]');
-  if (gramInp && ui.mealDraft) {
-    const itemId = gramInp.dataset.gramInput;
+  const itemInp = e.target.closest('[data-item-field]');
+  if (itemInp && ui.mealDraft) {
+    const field = itemInp.dataset.itemField;
+    const itemId = itemInp.dataset.itemId;
     const item = ui.mealDraft.items.find((i) => i.id === itemId);
-    if (item) {
-      item.grams = Math.max(1, Math.round(Number(gramInp.value) || 0));
-      item.macros = computeMacrosFromUSDA(item.usda?.per100g, item.grams);
-      // Update per-item readout + sticky meal totals strip without losing input focus!
-      const itemEl = document.getElementById(`item-macros-${itemId}`);
-      if (itemEl) {
-        itemEl.innerHTML = `${item.macros.kcal} kcal<br/><span style="color:var(--accent);">${item.macros.protein}P</span> · <span style="color:var(--cobalt);">${item.macros.carbs}C</span> · <span style="color:var(--macro-f);">${item.macros.fat}F</span>`;
-      }
+    if (!item) return;
+
+    if (field === 'name' || field === 'portion') {
+      item[field] = itemInp.value;
+    } else {
+      item[field] = Math.max(0, Number(itemInp.value) || 0);
       const totals = sumMealTotals(ui.mealDraft.items);
       const strip = document.getElementById('review-totals-strip');
       if (strip) {
@@ -2464,23 +2176,6 @@ modalRoot.addEventListener('input', (e) => {
         saveBtn.textContent = `Save Meal (${totals.kcal} kcal · ${totals.protein}g P)`;
       }
     }
-  }
-});
-
-modalRoot.addEventListener('change', (e) => {
-  if (e.target.id === 'usda-branded-toggle') {
-    ui.usdaIncludeBranded = e.target.checked;
-    if (ui.usdaSearchQuery.trim()) runManualUsdaSearch();
-  }
-});
-
-modalRoot.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && e.target.id === 'usda-manual-input') {
-    e.preventDefault();
-    runManualUsdaSearch();
-  } else if (e.key === 'Enter' && e.target.id === 'swap-search-input') {
-    e.preventDefault();
-    runSwapUsdaSearch();
   }
 });
 

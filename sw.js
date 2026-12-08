@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cadence-pcl-v2.0.0';
+const CACHE_NAME = 'cadence-pcl-v2.1.0';
 
 const CORE_ASSETS = [
   './',
@@ -9,7 +9,6 @@ const CORE_ASSETS = [
   './js/plan.js',
   './js/store.js',
   './js/db.js',
-  './js/usda.js',
   './js/nutrition-ai.js',
   './js/audio.js',
   './js/timers.js',
@@ -52,11 +51,8 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Never intercept external nutrition/vision APIs (always live network)
-  if (
-    url.hostname === 'api.nal.usda.gov' ||
-    url.hostname === 'generativelanguage.googleapis.com'
-  ) {
+  // Never intercept Gemini API calls
+  if (url.hostname === 'generativelanguage.googleapis.com') {
     return;
   }
 

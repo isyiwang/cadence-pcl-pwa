@@ -628,20 +628,21 @@ button {
 
 .diet-action-bar {
   display: grid;
-  grid-template-columns: 1.35fr 1fr 1fr;
-  gap: 8px;
+  grid-template-columns: 1.2fr 0.95fr 1.1fr;
+  gap: 7px;
 }
 
 .capture-btn {
   height: 46px;
   border-radius: var(--radius-md);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 0 10px;
+  gap: 5px;
+  padding: 0 8px;
+  white-space: nowrap;
   transition: all 0.15s var(--ease);
 }
 
@@ -987,6 +988,58 @@ button {
 .gram-input:focus {
   border-color: var(--cobalt);
   background: #FFFFFF;
+}
+
+.macro-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.macro-edit-cell label {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink-3);
+  margin-bottom: 3px;
+  text-transform: uppercase;
+}
+
+.macro-mini-input {
+  width: 100%;
+  height: 36px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-canvas);
+  padding: 0 6px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  outline: none;
+}
+
+.macro-mini-input:focus {
+  border-color: var(--cobalt);
+  background: #FFFFFF;
+}
+
+.meal-text-textarea {
+  width: 100%;
+  min-height: 112px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  padding: 12px;
+  font-size: 14.5px;
+  line-height: 1.45;
+  color: var(--ink-1);
+  resize: vertical;
+  outline: none;
+}
+
+.meal-text-textarea:focus {
+  border-color: var(--cobalt);
 }
 
 .swap-panel {

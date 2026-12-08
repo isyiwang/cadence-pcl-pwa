@@ -1,7 +1,7 @@
 /**
  * Cadence IndexedDB Storage Layer
- * Stores compressed meal photos, daily meal logs, USDA lookup cache,
- * and mirrors workout state for durable offline storage without localStorage quota limits.
+ * Stores compressed meal photos, daily meal logs, and mirrored workout state
+ * for durable offline storage without localStorage quota limits.
  */
 
 const DB_NAME = 'cadence_pcl_db';
@@ -25,9 +25,6 @@ function openDB() {
       }
       if (!db.objectStoreNames.contains('photos')) {
         db.createObjectStore('photos', { keyPath: 'id' });
-      }
-      if (!db.objectStoreNames.contains('usdaCache')) {
-        db.createObjectStore('usdaCache', { keyPath: 'key' });
       }
       if (!db.objectStoreNames.contains('kv')) {
         db.createObjectStore('kv', { keyPath: 'key' });
@@ -63,12 +60,10 @@ async function runTx(storeName, mode, fn) {
 }
 
 export const db = {
-  /** Save or update a meal record */
   async putMeal(meal) {
     return runTx('meals', 'readwrite', (s) => s.put(meal));
   },
 
-  /** Delete a meal record (and optionally its linked photo) */
   async deleteMeal(mealId, photoId = null) {
     await runTx('meals', 'readwrite', (s) => s.delete(mealId));
     if (photoId) {
@@ -76,7 +71,6 @@ export const db = {
     }
   },
 
-  /** Load all meals sorted chronologically */
   async getAllMeals() {
     const rows = await runTx('meals', 'readonly', (s) => s.getAll());
     if (!Array.isArray(rows)) return [];
@@ -87,38 +81,10 @@ export const db = {
     });
   },
 
-  /** Load meals for a specific ISO date (YYYY-MM-DD) */
-  async getMealsByDate(isoDate) {
-    try {
-      const database = await openDB();
-      return await new Promise((resolve, reject) => {
-        const tx = database.transaction('meals', 'readonly');
-        const idx = tx.objectStore('meals').index('by_date');
-        const req = idx.getAll(isoDate);
-        req.onsuccess = () => {
-          const list = Array.isArray(req.result) ? req.result : [];
-          list.sort((a, b) => (a.time || '00:00').localeCompare(b.time || '00:00'));
-          resolve(list);
-        };
-        req.onerror = () => reject(req.error);
-      });
-    } catch {
-      return [];
-    }
-  },
-
-  /** Store compressed photo thumbnail + medium preview */
   async putPhoto(photoRecord) {
     return runTx('photos', 'readwrite', (s) => s.put(photoRecord));
   },
 
-  /** Retrieve photo record by photoId */
-  async getPhoto(photoId) {
-    if (!photoId) return null;
-    return runTx('photos', 'readonly', (s) => s.get(photoId));
-  },
-
-  /** Load all photos into a Map<photoId, photoRecord> */
   async getAllPhotosMap() {
     const rows = await runTx('photos', 'readonly', (s) => s.getAll());
     const map = new Map();
@@ -130,21 +96,6 @@ export const db = {
     return map;
   },
 
-  /** Cache a USDA FoodData Central query */
-  async putUsdaCache(key, results) {
-    return runTx('usdaCache', 'readwrite', (s) =>
-      s.put({ key, results, cachedAt: Date.now() })
-    );
-  },
-
-  async getUsdaCache(key, maxAgeMs = 1000 * 60 * 60 * 24 * 14) {
-    const rec = await runTx('usdaCache', 'readonly', (s) => s.get(key));
-    if (!rec) return null;
-    if (Date.now() - rec.cachedAt > maxAgeMs) return null;
-    return rec.results || null;
-  },
-
-  /** Mirror workout/settings state in IndexedDB alongside localStorage */
   async setKV(key, value) {
     return runTx('kv', 'readwrite', (s) => s.put({ key, value, updatedAt: Date.now() }));
   },
